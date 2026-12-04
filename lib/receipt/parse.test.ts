@@ -493,6 +493,112 @@ describe("parseReceipt: OCR-mangled totals and tip lines (#65)", () => {
   });
 });
 
+describe("parseReceipt: totals labels with a misread first letter (#65)", () => {
+  it.each([
+    ["rotal $251.22", "totalCents"],
+    ["fotal 251.22", "totalCents"],
+    ["Iotal 251.22", "totalCents"],
+    ["lOTAL 251.22", "totalCents"],
+    ["Grand rotal 251.22", "totalCents"],
+    ["Totals 251.22", "totalCents"],
+    ["5ubtotal 230.00", "subtotalCents"],
+    ["Subtofal 230.00", "subtotalCents"],
+    ["Sub rotal 230.00", "subtotalCents"],
+  ] as const)("%j → %s, not an item", (line, key) => {
+    const r = parseReceipt(line);
+    expect(r.items).toEqual([]);
+    expect(Object.keys(r.totals)).toEqual([key]);
+  });
+
+  it.each(["Tonal Bowl 12.00", "Petal Tea 4.00", "Royal 9.00", "Coral 9.00", "Fatal 9.00", "Tofu 9.00"])(
+    "%j is still an item",
+    (line) => {
+      expect(item(line)).not.toBeNull();
+    },
+  );
+
+  it("tax and tip stay on their explicit lists", () => {
+    expect(item("Wax 3.00")?.name).toBe("Wax");
+    expect(item("Tap 3.00")?.name).toBe("Tap");
+  });
+});
+
+describe("parseReceipt: after the total, and between subtotal and total (#65)", () => {
+  it("priced lines after the first total are ignored, not items", () => {
+    const r = parseReceipt("Burger 12.00\nTotal 12.00\nScan the QR to book your next visit 4.29\nFries 4.00");
+    expect(r.items.map((i) => i.name)).toEqual(["Burger"]);
+    expect(r.ignored).toEqual([
+      { line: 2, text: "Total 12.00", reason: "total" },
+      { line: 3, text: "Scan the QR to book your next visit 4.29", reason: "noise" },
+      { line: 4, text: "Fries 4.00", reason: "noise" },
+    ]);
+  });
+
+  it("a wrapped item after the total is ignored too, and a total label without its price doesn't count", () => {
+    expect(parseReceipt("Total 12.00\nFries\n4.00").items).toEqual([]);
+    expect(parseReceipt("TOTAL\nFries 4.00").items.map((i) => i.name)).toEqual(["Fries"]);
+  });
+
+  it("an item between subtotal and total is low confidence, and check ignores it", () => {
+    const r = parseReceipt("Burger 12.00\nSubtotal 12.00\nNYc Sales 1.07\nTotal 13.07");
+    expect(r.items).toEqual([
+      { name: "Burger", quantity: 1, priceCents: 1200, line: 1, confidence: "high" },
+      { name: "NYc Sales", quantity: 1, priceCents: 107, line: 3, confidence: "low" },
+    ]);
+    expect(r.check).toEqual({ itemsCents: 1200, subtotalCents: 1200 });
+  });
+
+  it("with a subtotal and no total, everything after the subtotal is low", () => {
+    expect(parseReceipt("Burger 12.00\nSubtotal 12.00\nService Fee 2.00").items.map((i) => i.confidence)).toEqual(["high", "low"]);
+  });
+});
+
+describe("parseReceipt: Japanese labels on a JPY receipt (#65)", () => {
+  const jp = (text: string) => parseReceipt(text, { minorDigits: 0 });
+
+  it.each([
+    ["小計 ¥5,320", "subtotalCents", 5320],
+    ["合計 ¥5,850", "totalCents", 5850],
+    ["合計 5点 ¥5,850", "totalCents", 5850],
+    ["総合計 ¥5,850", "totalCents", 5850],
+    ["外税 ¥530", "taxCents", 530],
+    ["消費税 10% ¥530", "taxCents", 530],
+    ["合計 ￥5,850", "totalCents", 5850],
+  ] as const)("%j → %s = %s", (line, key, cents) => {
+    const r = jp(line);
+    expect(r.items).toEqual([]);
+    expect(r.totals).toEqual({ [key]: cents });
+  });
+
+  it.each(["内税 ¥532", "(内消費税等 ¥532)", "内消費税等 ¥532", "外税10%対象 ¥5,320", "税込合計対象 ¥5,850"])(
+    "%j is neither an item nor tax",
+    (line) => {
+      const r = jp(line);
+      expect(r.items).toEqual([]);
+      expect(r.totals).toEqual({});
+    },
+  );
+
+  it.each(["お預り ¥10,000", "お預かり ¥10,000", "お釣 ¥4,150", "お釣り ¥4,150", "おつり ¥4,150"])("%j is payment", (line) => {
+    expect(jp(line).ignored[0].reason).toBe("payment");
+  });
+
+  it("a fish dish isn't mistaken for change", () => {
+    expect(jp("釣りアジ刺身 ¥980").items[0]?.name).toBe("釣りアジ刺身");
+  });
+
+  it("a bare 点 count is not a name; a dish with 点 in it is", () => {
+    expect(jp("5点 ¥5,850").items).toEqual([]);
+    expect(jp("5点 ¥5,850").ignored[0].reason).toBe("noise");
+    expect(jp("唐揚げ 3点盛り ¥890").items[0]?.name).toBe("唐揚げ 3点盛り");
+    expect(jp("唐揚げ 3点 ¥890").items[0]?.name).toBe("唐揚げ");
+  });
+
+  it("reads the full-width yen sign", () => {
+    expect(jp("ラーメン ￥980").items[0]?.priceCents).toBe(980);
+  });
+});
+
 describe("parseReceipt: reconciliation check (#65)", () => {
   it("is absent with neither a subtotal nor a total", () => {
     expect(parseReceipt("Burger 12.00\nFries 4.00").check).toBeUndefined();
@@ -561,7 +667,7 @@ describe("parseReceipt: robustness", () => {
     "(555) 123-4567", ".....", "  ", "\t", "\n", "\r\n", "T", "F", "USD", "円", "0", "99", "€", "£", "|", "~",
     "生ビール", "🍔", " ", "…", "%",
     // OCR shapes (#65): confusables, mangled keywords, suggested tips, wrapped/column runs.
-    "S12.00", "1O.50", "9.Z9", "4.29N", " B", "Tota1", "Subtota]", "lax", "rip", "18%: (Tip $3.00 Total $20.00)", "Calzone\n14.25\n",
+    "S12.00", "1O.50", "9.Z9", "4.29N", " B", "Tota1", "rotal", "小計", "合計", "内税", "5点", "￥", "お釣り", "Subtota]", "lax", "rip", "18%: (Tip $3.00 Total $20.00)", "Calzone\n14.25\n",
   ];
   const ALPHABET = "abcXYZ0123456789 .,-$€£¥@x×()/:;|*~#\t\n";
   const DIGIT_OPTIONS = [undefined, 0, 2, 3, 1, -1, 2.5, Number.NaN];

@@ -61,7 +61,7 @@ function currencyForDigits(digits: number | undefined): { currency: string; digi
 // The trailing price token
 // ---------------------------------------------------------------------------------------
 
-const SYMBOLS = "$€£¥";
+const SYMBOLS = "$€£¥￥";
 
 interface PriceToken {
   /** Index in the line where the token starts. */
@@ -120,13 +120,19 @@ function readTrailingPrice(line: string, digits: number, currency: string): Pric
 // Keywords
 // ---------------------------------------------------------------------------------------
 
-const PAYMENT_RE = /\b(?:visa|mastercard|master card|amex|american express|cash|change|card|auth|authorization|approval|approved|tend|tender(?:ed)?)\b/i;
+const PAYMENT_RE = /\b(?:visa|mastercard|master card|amex|american express|cash|change|card|auth|authorization|approval|approved|tend|tender(?:ed)?)\b|お預か?り|お釣り?|おつり|釣銭/iu;
+
+/**
+ * Japanese lines that look like tax but aren't an amount to add: 内税 (tax already included
+ * in the prices) and a taxable-base line (外税10%対象 ¥5,320). Neither items nor totals.
+ */
+const NOT_TAX_RE = /内税|内消費税|税込|対象/u;
 
 const KEYWORDS: { key: TotalsKey; re: RegExp }[] = [
-  { key: "subtotalCents", re: /\bsub[\s-]?total\b/gi },
-  { key: "taxCents", re: /\b(?:sales\s+)?tax(?:es)?\b|\bvat\b|\bgst\b|\bhst\b/gi },
+  { key: "subtotalCents", re: /\bsub[\s-]?total\b|小計/gi },
+  { key: "taxCents", re: /\b(?:sales\s+)?tax(?:es)?\b|\bvat\b|\bgst\b|\bhst\b|外税|消費税/gi },
   { key: "tipCents", re: /\btip\b|\bgratuity\b/gi },
-  { key: "totalCents", re: /\btotal\b|\bamount\s+due\b|\bbalance\s+due\b/gi },
+  { key: "totalCents", re: /\btotal\b|\bamount\s+due\b|\bbalance\s+due\b|合計/gi },
 ];
 
 /** "incl. tax", "before tip", "pre-tax", "w/ gratuity": a keyword that only qualifies another. */
@@ -197,6 +203,8 @@ const EDGE_JUNK_RE = /^[\s.:;,|*~_=+#>•·…\-–—]+|[\s.:;,|*~_=+#>•·…
 function cleanName(raw: string): string {
   return raw
     .replace(/\.{2,}|…+|_{2,}|-{2,}/gu, " ")
+    // A bare Japanese item count ("5点") is not part of a name; "3点盛り" is.
+    .replace(/(?<!\S)\d{1,3}\s?点(?!\S)/gu, " ")
     .replace(/(?<!\S)\d{6,}(?:\s+[TFtf])?(?!\S)/gu, " ")
     .replace(/\s+/gu, " ")
     .replace(EDGE_JUNK_RE, "")
@@ -247,9 +255,33 @@ const FUZZY_LABELS: { key: TotalsKey; re: RegExp }[] = [
 
 const PERCENT_RE = /\(?\s*\d{1,3}(?:\.\d+)?\s*%\s*\)?/gu;
 
+/** Levenshtein distance, capped: returns `max + 1` as soon as it must exceed `max`. */
+function editDistance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      rowMin = Math.min(rowMin, cur[j]);
+    }
+    if (rowMin > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
 function fuzzyKeyword(words: string): TotalsKey | null {
   const label = words.replace(PERCENT_RE, " ").replace(/\s+/gu, " ").replace(/^[\s.:;,*~_=+#>•·…\-–—]+|[\s.:;,*~_=+#>•·…\-–—]+$/gu, "");
   for (const { key, re } of FUZZY_LABELS) if (re.test(label)) return key;
+  // A misread first letter ("rotal", "fotal", "Iotal", "5ubtotal"): the whole label within
+  // one edit of "total" or "subtotal". Long enough (≥ 5) that a real word rarely lands there.
+  const flat = label.toLowerCase().replace(/^grand\s+/u, "").replace(/[\s-]/gu, "");
+  if (flat.length >= 5) {
+    if (editDistance(flat, "subtotal", 1) <= 1) return "subtotalCents";
+    if (editDistance(flat, "total", 1) <= 1) return "totalCents";
+  }
   return null;
 }
 
@@ -284,7 +316,7 @@ function buildItem(rest: string, cents: Cents, line: number, forceLow: boolean):
   let quantity: number;
   let name: string;
   let priceCents = cents;
-  const atWithTotal = /(?<!\S)(\d{1,3})\s*@\s*(?:[$€£¥]\s?)?[\d,]+(?:\.\d+)?(?:\s*(?:ea|each|\/ea))?(?!\S)/iu.exec(rest);
+  const atWithTotal = /(?<!\S)(\d{1,3})\s*@\s*(?:[$€£¥￥]\s?)?[\d,]+(?:\.\d+)?(?:\s*(?:ea|each|\/ea))?(?!\S)/iu.exec(rest);
   const atBare = /(?<!\S)(\d{1,3})\s*@\s*$/u.exec(rest);
   if (atBare && readQty(atBare[1]) !== null) {
     quantity = readQty(atBare[1]) as number;
@@ -359,6 +391,11 @@ function reconcile(
   return { itemsCents: sum.cents, subtotalCents: totalCents, basis: "total" };
 }
 
+/** Tabs and unusual spaces read as plain spaces, then trimmed: the text `ignored` reports. */
+function normalizeLine(raw: string): string {
+  return raw.replace(/[\t  -​　]/gu, " ").trim();
+}
+
 /** What the first pass made of one non-blank line. */
 type LineRecord =
   | { kind: "item"; item: DraftItem }
@@ -404,7 +441,7 @@ export function parseReceipt(text: string, opts?: { minorDigits?: number }): Par
   // Pass 1: each line on its own.
   for (let i = 0; i < lines.length; i++) {
     const lineNo = i + 1;
-    const line = lines[i].replace(/[\t  -​　]/gu, " ").trim();
+    const line = normalizeLine(lines[i]);
     if (line === "") continue;
     const ignore = (reason: IgnoredReason) => records.push({ kind: "ignored", line: lineNo, text: line, reason });
     // No receipt line is this long; refusing it keeps every regex below linear-time cheap.
@@ -433,6 +470,10 @@ export function parseReceipt(text: string, opts?: { minorDigits?: number }): Par
     }
     if (isSuggestedTip(line)) {
       ignore(price === null ? "no_price" : "noise");
+      continue;
+    }
+    if (NOT_TAX_RE.test(words)) {
+      ignore(price === null ? "no_price" : "total");
       continue;
     }
 
@@ -497,9 +538,18 @@ export function parseReceipt(text: string, opts?: { minorDigits?: number }): Par
     i = Math.max(k, i + 1);
   }
 
+  const totalLine = totalsLine.totalCents ?? Infinity;
+  const subtotalLine = totalsLine.subtotalCents ?? Infinity;
   for (const record of records) {
     const r = paired.get(record.kind === "item" ? record.item.line : record.line) ?? record;
-    if (r.kind === "item") result.items.push(r.item);
+    if (r.kind === "item" && r.item.line > totalLine) {
+      // Past the total it's footer text glued to a stray amount, not an item.
+      result.ignored.push({ line: r.item.line, text: normalizeLine(lines[r.item.line - 1]), reason: "noise" });
+    } else if (r.kind === "item" && r.item.line > subtotalLine) {
+      // Between subtotal and total: likely a charge whose keyword OCR dropped ("NYC Sales
+      // 14.06"). Keep it visible, but unticked.
+      result.items.push({ ...r.item, confidence: "low" });
+    } else if (r.kind === "item") result.items.push(r.item);
     else if (r.kind === "label") result.ignored.push({ line: r.line, text: r.text, reason: "no_price" });
     else if (r.kind === "price") result.ignored.push({ line: r.line, text: r.text, reason: "noise" });
     else result.ignored.push({ line: r.line, text: r.text, reason: r.reason });
