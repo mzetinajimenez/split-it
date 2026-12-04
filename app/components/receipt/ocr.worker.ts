@@ -3,7 +3,8 @@
 // worker alone, so the Receipt page's first-load JS doesn't grow.
 //
 //   photo → createImageBitmap (EXIF orientation applied; drawing to a canvas drops EXIF,
-//   GPS included) → ≤ 2000 px → grayscale → autocontrast → lib/ocr/engine → rows
+//   GPS included) → ≤ 2000 px → grayscale → autocontrast → lib/ocr/engine → boxes
+//   (the sheet groups them into rows: lib/ocr/rows)
 //
 // Files come from public/ocr/ (same origin, never a third party). Each one is downloaded
 // once with progress, checked against its sha256 in lib/ocr/manifest.ts, and kept in Cache
@@ -14,7 +15,7 @@
 
 import * as ort from "onnxruntime-web/wasm";
 import { parseDict } from "@/lib/ocr/ctc";
-import { recogniseLines, type OcrModels, type Tensor } from "@/lib/ocr/engine";
+import { readBoxes, type OcrModels, type Tensor } from "@/lib/ocr/engine";
 import { autocontrast, fitWithin, rgbaToGray } from "@/lib/ocr/image";
 import { OCR_CACHE, OCR_FILES, type OcrFile } from "@/lib/ocr/manifest";
 import type { ScanErrorCode, ScanMessage, ScanRequest } from "@/lib/ocr/protocol";
@@ -143,11 +144,11 @@ async function scan(file: Blob) {
   const dict = parseDict(new TextDecoder().decode(files.dict));
   post({ type: "reading", done: 0, total: 0 });
   try {
-    const lines = await recogniseLines(img, models, {
+    const boxes = await readBoxes(img, models, {
       dict,
       onBox: (done, total) => post({ type: "reading", done, total }),
     });
-    post({ type: "done", lines });
+    post({ type: "done", boxes });
   } catch (e) {
     throw new ScanError("engine", String(e));
   }
