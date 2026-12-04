@@ -60,7 +60,7 @@ layers and Vercel deploy, and changes only the domain.
 | Currency conversion | One currency per bill |
 | Decimal-comma receipts (`12,50`) | The parser takes an options object; a locale switch is additive |
 | Multi-line receipt items (price on the next line) | The parser reports `ignored` lines; a later heuristic is additive |
-| Receipt photo → draft items (not in the MVP) | `ParsedReceipt` + `DraftReview` are the seam. **Free, on-device OCR first**; paid only if free can't meet the quality bar (§9.3) |
+| Receipt photo → draft items | `ParsedReceipt` + `DraftReview` are the seam. **On-device PaddleOCR** (onnxruntime-web); the paid fallback is parked (§9.3) |
 
 ## 3. Architecture
 
@@ -677,37 +677,55 @@ When everyone should claim from their own phone at once:
   become per-row upserts (last-writer-wins on `updatedAt`), and hooks keep reading Dexie,
   which a background subscription fills.
 
-### 9.3 Future: receipt photo scanning (not in the MVP)
+### 9.3 Receipt photo scanning: on-device PaddleOCR (decided, #29 / #66)
 
-**Order of preference: free and highest-quality first. Paid is considered only if no free
-option meets the quality bar** (≥ 90% of line items right, nothing invented, on a
-corpus of real receipt photos).
+**Decision (owner, #29 Phase A):** scan on the phone with **PaddleOCR through
+onnxruntime-web**. No server, no API key, no per-scan cost, and the photo never leaves the
+device. The paid vision fallback is **parked** (see below). Evaluation numbers:
+[`docs/research/receipt-ocr-eval.md`](../../research/receipt-ocr-eval.md).
 
-- **Free candidates, all on-device, with no server or key:**
-  - **Tesseract.js**: mature. About 3 MB of wasm plus language data. Its text is fed to
-    `parseReceipt`. It is weak on crumpled, thermal or low-light receipts.
-  - **Transformers.js document models**: for example a receipt-finetuned Donut (trained on
-    CORD), if an ONNX build is available, or TrOCR / Florence-2. These are tens to hundreds
-    of MB, lazy-loaded and cached. They can return structured line items directly.
-  - **PaddleOCR through onnxruntime-web**: strong text detection and recognition. Its text is
-    fed to `parseReceipt`.
-  - **The browser's built-in `TextDetector` (Shape Detection API)**: zero download, but
-    limited and inconsistent browser support, so use it opportunistically.
-- **Paid fallback, only if the free options fail the bar: Claude vision through `app/api/receipt-scan/route.ts`.**
-  - The client downscales the image (longest edge ≤ 1600px, JPEG) and POSTs it.
-  - The route calls the Anthropic TypeScript SDK `client.messages.parse()` with a base64
-    `image` block and `output_config.format` (`zodOutputFormat` of a schema matching
-    `ParsedReceipt`), on model `claude-opus-5-5`.
-  - The result goes to **the same `DraftReview` UI** as paste, so it is never committed
-    automatically.
-- **Key-gated:** `ANTHROPIC_API_KEY` is a Vercel env var. Without it, the "Scan" button
-  shows an honest "unavailable" state, exactly like savor's map without its Protomaps key.
-- **Cost:** about $0.02–0.03 a receipt at Opus 5.5 prices. **Abuse guard required** before
-  production, because a public route spends real money: a Vercel WAF rate-limit rule, a
-  size cap, and optionally a shared passphrase.
-- **Privacy note in the UI:** the photo is sent to Anthropic for parsing.
+**Quality bar** for the corpus check: on the owner's private 7-photo, 45-item corpus, at
+least 36/45 items right and at most 1 invented item. (The original aim of ≥ 90% with
+nothing invented stays the long-term target.)
 
-Whichever wins, the output goes through `DraftReview` and is never committed
+**Pipeline** (all in a lazily created Web Worker, so the Receipt step's first-load JS
+doesn't grow):
+
+1. Pick a photo with `<input type="file" accept="image/*">` (no `capture`, so iOS offers both
+   camera and library). Decode with `createImageBitmap(file, { imageOrientation: "from-image" })`;
+   drawing to a canvas drops EXIF, GPS included.
+2. Preprocess: longest edge ≤ 2000 px, grayscale, autocontrast with a 1% clip.
+3. Detect with PP-OCRv5 mobile (DB): probability map → threshold → connected regions →
+   minimum-area rotated boxes → unclip.
+4. Recognise with PP-OCRv5 mobile (multilingual: covers English and Japanese): crop each box
+   upright at height 48, greedy CTC decode with the dictionary, keep each line's score.
+5. Rebuild rows (`lib/ocr/rows.ts`): deskew by the median box angle, group boxes whose centres
+   are within 0.55 × the median box height, order each row left to right.
+6. `parseReceipt(text, { minorDigits })` → `DraftReview` → **Add**, the same path as paste.
+   Lines with a recognition score below 0.9 make their drafts `confidence: "low"`.
+
+**Runtime and files:**
+
+- `onnxruntime-web` (the only scanner dependency), plain wasm build, single-threaded unless
+  `crossOriginIsolated` (no COOP/COEP headers are added). Pre- and post-processing are local
+  code: no OpenCV.js and no OCR wrapper package.
+- The models, dictionary and wasm are self-hosted under `public/ocr/`, pinned by sha256 in
+  `public/ocr/SOURCES.md` (with their Apache-2.0 / MIT licenses) and in `lib/ocr/manifest.ts`.
+- First use downloads them once with progress (about 36 MB), checks each hash, and keeps them
+  in Cache Storage (`ocr-v1`, versioned), so repeat scans work offline. No service worker.
+
+**UI:** a **Scan receipt** button beside **Paste receipt** opens a `?sheet=scan` sheet:
+first-use download → "Reading the receipt…" → `DraftReview`. Cancel works at every step.
+Errors (can't decode, download or engine failure, nothing found) show a plain message and a
+**Paste text instead** action. The sheet says *"Your photo stays on this phone."*
+
+**Parked: paid vision fallback.** If on-device quality ever proves insufficient, the earlier
+design remains the fallback: `app/api/receipt-scan/route.ts`, key-gated on
+`ANTHROPIC_API_KEY`, the client POSTs a downscaled JPEG, the route returns a `ParsedReceipt`
+via structured output, with an abuse guard (WAF rate limit, size cap) and a UI note that the
+photo is sent to Anthropic. It is not built.
+
+Whichever engine runs, the output goes through `DraftReview` and is never committed
 automatically.
 
 ## 10. Testing

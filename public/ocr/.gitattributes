@@ -1,0 +1,5 @@
+# Vendored scanner files (#66) are pinned by sha256 in SOURCES.md: store them byte for byte.
+# The dictionary ships with CRLF line endings upstream; don't let git normalise them.
+*.onnx binary
+*.wasm binary
+ppocrv5_dict.txt -text

@@ -7,6 +7,7 @@ import ItemSheet from "@/app/components/receipt/ItemSheet";
 import PasteReceiptSheet from "@/app/components/receipt/PasteReceiptSheet";
 import QuickAddRow from "@/app/components/receipt/QuickAddRow";
 import ReceiptTotals from "@/app/components/receipt/ReceiptTotals";
+import ScanReceiptSheet from "@/app/components/receipt/ScanReceiptSheet";
 import { ReceiptGlyph } from "@/app/components/ui";
 import { useSplit } from "@/lib/hooks";
 import { useSheetParam } from "@/lib/useSheetParam";
@@ -36,9 +37,12 @@ function ReceiptStep({ billId }: { billId: string }) {
 
   return (
     <main className="pb-40">
-      <div className="flex items-center justify-between gap-3 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <h2 className="font-display text-xl font-bold text-ink">Receipt</h2>
-        <PasteReceiptSheet billId={billId} />
+        <div className="flex gap-2">
+          <ScanReceiptSheet billId={billId} />
+          <PasteReceiptSheet billId={billId} />
+        </div>
       </div>
 
       {bill.items.length === 0 ? (
