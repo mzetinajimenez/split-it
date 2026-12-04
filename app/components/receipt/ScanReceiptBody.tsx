@@ -19,7 +19,6 @@ import { minorDigits } from "@/lib/money";
 import { downloadSizeLabel } from "@/lib/ocr/manifest";
 import type { ScanErrorCode, ScanMessage, ScanRequest } from "@/lib/ocr/protocol";
 import { parseScannedLines } from "@/lib/ocr/rows";
-import { withSheet } from "@/lib/sheetParam";
 import type { ParsedReceipt } from "@/lib/types";
 
 type Phase =
@@ -61,7 +60,16 @@ function Progress({ label, value }: { label: string; value: number | null }) {
   );
 }
 
-export default function ScanReceiptBody({ billId, onClose }: { billId: string; onClose: () => void }) {
+export default function ScanReceiptBody({
+  billId,
+  onClose,
+  onPasteInstead,
+}: {
+  billId: string;
+  onClose: () => void;
+  /** Swap this sheet's history entry for the paste sheet's (useSheetParam's `handOff`). */
+  onPasteInstead: () => void;
+}) {
   const bill = useBill(billId);
   const currency = bill?.currency ?? "USD";
   const [phase, setPhase] = useState<Phase>({ name: "pick" });
@@ -113,12 +121,6 @@ export default function ScanReceiptBody({ billId, onClose }: { billId: string; o
 
   function choosePhoto() {
     inputRef.current?.click();
-  }
-
-  function pasteInstead() {
-    // Swap this sheet's history entry for the paste sheet's, in place (the patched global,
-    // read at call time): the scan entry is reused rather than a second one pushed.
-    window.history.replaceState(null, "", withSheet(window.location.search, "paste"));
   }
 
   const title = phase.name === "review" ? "Review items" : "Scan receipt";
@@ -176,7 +178,7 @@ export default function ScanReceiptBody({ billId, onClose }: { billId: string; o
             {phase.message}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" className="flex-1" onClick={pasteInstead}>
+            <Button variant="primary" className="flex-1" onClick={onPasteInstead}>
               Paste text instead
             </Button>
             <Button variant="secondary" className="flex-1" onClick={choosePhoto}>
