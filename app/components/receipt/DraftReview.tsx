@@ -157,7 +157,8 @@ export default function DraftReview({
     <div className="flex flex-col gap-4">
       {check && check.itemsCents !== check.subtotalCents ? (
         <p className="text-sm font-medium text-attention">
-          These items add up to {formatMoney(check.itemsCents, currency)} but the receipt’s subtotal is{" "}
+          These items add up to {formatMoney(check.itemsCents, currency)} but the receipt’s{" "}
+          {check.basis === "total" ? "total" : "subtotal"} is{" "}
           {formatMoney(check.subtotalCents, currency)}. Check the prices before adding.
         </p>
       ) : null}

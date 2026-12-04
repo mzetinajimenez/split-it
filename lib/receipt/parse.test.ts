@@ -389,6 +389,21 @@ describe("parseReceipt: OCR confusables in the price token (#65)", () => {
     expect(parseReceipt("Salmon S\n4.00").items[0]?.name).toBe("Salmon S");
   });
 
+  it.each([
+    ["Ginger Chews 9.Z9", 929],
+    ["Ginger Chews 1Z.50", 1250],
+    ["Ginger Chews $2Z.00", 2200],
+    ["Ginger Chews 9.Z9N", 929],
+  ])("reads Z as 2 between digits: %j → %s", (line, priceCents) => {
+    expect(item(line)).toMatchObject({ name: "Ginger Chews", priceCents });
+  });
+
+  it("never reads Z as 2 in a name, or outside digits", () => {
+    expect(item("Z Bar 2.00")?.name).toBe("Z Bar");
+    expect(item("Pizza 1Z 12.00")?.name).toBe("Pizza 1Z");
+    expect(item("Pizza Z.50")).toBeNull();
+  });
+
   it("only fixes O between digits", () => {
     expect(item("Burger 7.5O")).toBeNull();
     expect(item("Burger O.50")).toBeNull();
@@ -397,6 +412,36 @@ describe("parseReceipt: OCR confusables in the price token (#65)", () => {
   it("doesn't read S as $ on a 0-minor-digit bill", () => {
     expect(item("Ramen S980", 0)).toBeNull();
     expect(item("Ramen 1O80", 0)?.priceCents).toBe(1080);
+  });
+});
+
+describe("parseReceipt: tax-flag letters after a price (#65)", () => {
+  it.each([
+    ["Oat Milk 64oz 4.29N", "Oat Milk 64oz", 429],
+    ["Rye Crackers 3.99 T", "Rye Crackers", 399],
+    ["Lemon Soap 12.50 F", "Lemon Soap", 1250],
+    ["Paper Towels 2.00 B", "Paper Towels", 200],
+    ["Paper Towels 2.00 NT", "Paper Towels", 200],
+    ["Paper Towels $2.00 X", "Paper Towels", 200],
+    ["Paper Towels 2.00b", "Paper Towels", 200],
+  ])("%j → %j = %s, still an item", (line, name, priceCents) => {
+    expect(item(line)).toEqual({ name, quantity: 1, priceCents, confidence: "high" });
+  });
+
+  it("a flagged price-only line still takes part in a wrapped price", () => {
+    expect(parseReceipt("Oat Milk 64oz\n4.29N").items).toMatchObject([{ name: "Oat Milk 64oz", priceCents: 429 }]);
+  });
+
+  it("doesn't strip a leading letter from a name", () => {
+    expect(item("N Oat Milk 4.29N")?.name).toBe("N Oat Milk");
+    expect(item("B Vitamins 8.00 B")?.name).toBe("B Vitamins");
+  });
+
+  it("three letters are still an ISO code, and a flag alone doesn't make a JPY price", () => {
+    expect(item("Burger 12.00 USD")?.priceCents).toBe(1200);
+    expect(item("Burger 12.00 ABCD")).toBeNull();
+    expect(parseReceipt("Gate 12 A", { minorDigits: 0 }).items).toEqual([]);
+    expect(item("Ramen 980 N", 0)?.priceCents).toBe(980);
   });
 });
 
@@ -449,8 +494,36 @@ describe("parseReceipt: OCR-mangled totals and tip lines (#65)", () => {
 });
 
 describe("parseReceipt: reconciliation check (#65)", () => {
-  it("is absent without a subtotal", () => {
-    expect(parseReceipt("Burger 12.00\nTotal 12.00").check).toBeUndefined();
+  it("is absent with neither a subtotal nor a total", () => {
+    expect(parseReceipt("Burger 12.00\nFries 4.00").check).toBeUndefined();
+  });
+
+  it("with no subtotal printed, compares against the total (basis: total)", () => {
+    expect(parseReceipt("Oat Milk 4.29N\nRye Crackers 3.99 T\nTotal 8.28").check).toEqual({
+      itemsCents: 828,
+      subtotalCents: 828,
+      basis: "total",
+    });
+    expect(parseReceipt("Oat Milk 4.29\nTotal 9.00").check).toEqual({ itemsCents: 429, subtotalCents: 900, basis: "total" });
+  });
+
+  it.each([
+    ["a tax line", "Oat Milk 4.29\nTax 0.34\nTotal 4.63"],
+    ["a tax line without its price", "Oat Milk 4.29\nTax\nTotal 4.63"],
+    ["a tip line", "Burger 12.00\nTip 2.40\nTotal 14.40"],
+    ["a fee item", "Burger 12.00\nDelivery Fee 2.99\nTotal 14.99"],
+    ["a bottle deposit", "Sparkling Water 3.00\nBottle Deposit 0.30\nTotal 3.30"],
+    ["no items above the total", "Total 12.00\nBurger 12.00"],
+  ])("with no subtotal, leaves check unset when there is %s", (_, text) => {
+    expect(parseReceipt(text).check).toBeUndefined();
+  });
+
+  it("a printed zero tax doesn't block the total comparison", () => {
+    expect(parseReceipt("Oat Milk 4.29\nTax 0.00\nTotal 4.29").check).toEqual({ itemsCents: 429, subtotalCents: 429, basis: "total" });
+  });
+
+  it("prefers the subtotal when both are printed", () => {
+    expect(parseReceipt("Burger 12.00\nSubtotal 12.00\nTax 1.00\nTotal 13.00").check).toEqual({ itemsCents: 1200, subtotalCents: 1200 });
   });
 
   it("sums the items above the subtotal, in integer cents", () => {
@@ -488,7 +561,7 @@ describe("parseReceipt: robustness", () => {
     "(555) 123-4567", ".....", "  ", "\t", "\n", "\r\n", "T", "F", "USD", "円", "0", "99", "€", "£", "|", "~",
     "生ビール", "🍔", " ", "…", "%",
     // OCR shapes (#65): confusables, mangled keywords, suggested tips, wrapped/column runs.
-    "S12.00", "1O.50", "Tota1", "Subtota]", "lax", "rip", "18%: (Tip $3.00 Total $20.00)", "Calzone\n14.25\n",
+    "S12.00", "1O.50", "9.Z9", "4.29N", " B", "Tota1", "Subtota]", "lax", "rip", "18%: (Tip $3.00 Total $20.00)", "Calzone\n14.25\n",
   ];
   const ALPHABET = "abcXYZ0123456789 .,-$€£¥@x×()/:;|*~#\t\n";
   const DIGIT_OPTIONS = [undefined, 0, 2, 3, 1, -1, 2.5, Number.NaN];
@@ -526,7 +599,13 @@ describe("parseReceipt: robustness", () => {
       expect(Number.isSafeInteger(cents) && (cents as number) >= 0 && (cents as number) <= MAX_CENTS).toBe(true);
     }
     if (r.check !== undefined) {
-      expect(r.check.subtotalCents).toBe(r.totals.subtotalCents);
+      // Against the subtotal whenever one was detected, else against the total.
+      if (r.check.basis === "total") {
+        expect(r.totals.subtotalCents).toBeUndefined();
+        expect(r.check.subtotalCents).toBe(r.totals.totalCents);
+      } else {
+        expect(r.check.subtotalCents).toBe(r.totals.subtotalCents);
+      }
       expect(Number.isSafeInteger(r.check.itemsCents)).toBe(true);
     } else {
       expect(r.totals.subtotalCents).toBeUndefined();

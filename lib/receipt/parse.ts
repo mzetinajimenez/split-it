@@ -75,7 +75,7 @@ const tokenCache = new Map<number, RegExp>();
 /**
  * The trailing price token, anchored at the end of the line:
  *
- *   [-] [symbol] [-] digits(,ddd)* [.minor] [-] [symbol] [ISO code | T/F flag | 円]
+ *   [-] [symbol] [-] digits(,ddd)* [.minor] [-] [symbol] [ISO code | 1–2 letter tax flag | 円]
  *
  * With minor digits > 0 the `.` and exactly that many digits are required, so "Table 12"
  * or a ZIP code is never a USD price. The token must start the line, follow whitespace, or
@@ -89,7 +89,8 @@ function tokenRe(digits: number): RegExp {
     const sym = `[${SYMBOLS}]`;
     const whole = `(\\d{1,3}(?:,\\d{3})+|\\d+)`;
     const frac = digits > 0 ? `\\.(\\d{${digits}})` : `()`;
-    const tail = `(?:\\s*([A-Z]{3}|[TFtf]|円))?`;
+    // A trailing ISO code, 円, or a 1–2 letter tax flag ("12.00 T", "4.29N", "2.00 B").
+    const tail = `(?:\\s*([A-Z]{3}|[A-Za-z]{1,2}|円))?`;
     re = new RegExp(
       `(?<=^|\\s|\\.\\.|@)(-)?\\s?(${sym})?\\s?(-)?${whole}${frac}(?![\\d.,])(-)?\\s?(${sym})?${tail}\\s*$`,
       "u",
@@ -106,7 +107,7 @@ function readTrailingPrice(line: string, digits: number, currency: string): Pric
   const [, leadMinus, symBefore, midMinus, whole, frac, trailMinus, symAfter, suffix] = m;
   // With 0 minor digits any integer would do, so a bare one ("Table 14", "Guests: 4") needs
   // three digits to count; ¥, 円, an ISO code or a thousands separator vouches for any size.
-  const marked = symBefore || symAfter || (suffix && !/^[TFtf]$/.test(suffix)) || whole.includes(",");
+  const marked = symBefore || symAfter || (suffix && !/^[A-Za-z]{1,2}$/.test(suffix)) || whole.includes(",");
   if (digits === 0 && !marked && whole.length < 3) return null;
   const minuses = (leadMinus ? 1 : 0) + (midMinus ? 1 : 0) + (trailMinus ? 1 : 0);
   if (minuses > 1) return null;
@@ -214,16 +215,18 @@ const DATE_OR_TIME_RE = /\b\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}\b|\b\d{1,2}:\d{2}\b/u
 
 /**
  * Fix OCR confusables in the line's last token only, so a name is never rewritten: a
- * leading `S`/`s` read for `$` ("S75.00"), and `O`/`o` read for `0` between digits
- * ("1O.50", "12.O5"). A trailing T/F tax flag or ISO code after the token is kept. Returns
- * the fixed line, or null when there was nothing to fix.
+ * leading `S`/`s` read for `$` ("S75.00"), `O`/`o` read for `0` and `Z` read for `2` between
+ * digits ("1O.50", "12.O5", "9.Z9"). A tax flag or ISO code after the token is kept.
+ * Returns the fixed line, or null when there was nothing to fix.
  */
 function fixPriceConfusables(line: string, digits: number): string | null {
-  const m = /(^|\s)(\S+)((?:\s+(?:[A-Z]{3}|[TFtf]))?\s*)$/u.exec(line);
+  const m = /(^|\s)(\S+)((?:\s+(?:[A-Z]{3}|[A-Za-z]{1,2}))?\s*)$/u.exec(line);
   if (!m) return null;
   const token = m[2];
   if (!/\d/u.test(token)) return null;
-  let fixed = token.replace(/(?<=\d)[Oo]+(?=[\d.,])|(?<=[\d.,])[Oo]+(?=\d)/gu, (o) => "0".repeat(o.length));
+  let fixed = token
+    .replace(/(?<=\d)[Oo]+(?=[\d.,])|(?<=[\d.,])[Oo]+(?=\d)/gu, (o) => "0".repeat(o.length))
+    .replace(/(?<=\d)Z+(?=[\d.,])|(?<=[\d.,])Z+(?=\d)/gu, (z) => "2".repeat(z.length));
   // `$` has no business on a 0-minor-digit bill, and there "S500" is likelier a name.
   if (digits > 0) fixed = fixed.replace(/^(-?)[Ss](?=-?\d)/u, "$1$");
   if (fixed === token) return null;
@@ -325,6 +328,37 @@ function columnsAlign(labels: LabelRecord[], prices: PriceRecord[]): boolean {
   return sum === prices[sub].cents;
 }
 
+/** Item names that are charges on top of the goods, so a total isn't just the items. */
+const FEE_RE = /\bfees?\b|\bsurcharge\b|\bservice\s+charge\b|\bdelivery\b|\bdeposit\b|\bcrv\b/iu;
+
+/** The reconciliation check (see parseReceipt), or undefined. */
+function reconcile(
+  result: ParsedReceipt,
+  totalsLine: Partial<Record<TotalsKey, number>>,
+  extras: boolean,
+): ParsedReceipt["check"] {
+  const sumAbove = (line: number): { cents: Cents; count: number } | null => {
+    let cents = 0;
+    let count = 0;
+    for (const it of result.items) {
+      if (it.line >= line) continue;
+      cents += it.priceCents;
+      count++;
+    }
+    return Number.isSafeInteger(cents) ? { cents, count } : null;
+  };
+  const { subtotalCents, totalCents } = result.totals;
+  if (subtotalCents !== undefined) {
+    const sum = sumAbove(totalsLine.subtotalCents ?? 0);
+    return sum === null ? undefined : { itemsCents: sum.cents, subtotalCents };
+  }
+  if (totalCents === undefined || extras || result.items.some((it) => FEE_RE.test(it.name))) return undefined;
+  const sum = sumAbove(totalsLine.totalCents ?? 0);
+  // Nothing above the total to compare (no items found): the review already says so.
+  if (sum === null || sum.count === 0) return undefined;
+  return { itemsCents: sum.cents, subtotalCents: totalCents, basis: "total" };
+}
+
 /** What the first pass made of one non-blank line. */
 type LineRecord =
   | { kind: "item"; item: DraftItem }
@@ -343,7 +377,9 @@ type LineRecord =
  *
  * `check` is set whenever a subtotal was detected: the sum of the draft items printed above
  * it (fees below a subtotal aren't part of it) next to the printed subtotal, so the review
- * UI can flag a shifted or misread price.
+ * UI can flag a shifted or misread price. With no subtotal (common on grocery and pharmacy
+ * receipts) it compares against the total instead (`basis: "total"`), but only when no tax,
+ * tip or fee line was seen; otherwise `check` is left unset.
  *
  * Never throws: a non-string `text` is read as empty.
  */
@@ -353,13 +389,16 @@ export function parseReceipt(text: string, opts?: { minorDigits?: number }): Par
   const { currency, digits } = currencyForDigits(opts?.minorDigits);
   const lines = source.split(/\r\n|\r|\n/);
   const records: LineRecord[] = [];
-  /** Where the first printed subtotal sits: only the items above it make up `check`. */
-  let subtotalLine = 0;
+  /** Where the first printed subtotal and total sit: only the items above make up `check`. */
+  const totalsLine: Partial<Record<TotalsKey, number>> = {};
+  /** A tax or tip line (other than a printed zero) means the total isn't just the items. */
+  let extras = false;
   const setTotal = (key: TotalsKey, cents: Cents, line: number) => {
+    if ((key === "taxCents" || key === "tipCents") && cents !== 0) extras = true;
     // First printed value wins.
     if (result.totals[key] !== undefined || cents < 0) return;
     result.totals[key] = cents;
-    if (key === "subtotalCents") subtotalLine = line;
+    totalsLine[key] = line;
   };
 
   // Pass 1: each line on its own.
@@ -399,6 +438,7 @@ export function parseReceipt(text: string, opts?: { minorDigits?: number }): Par
 
     const keyword = totalsKeyword(words);
     if (price === null) {
+      if (keyword === "taxCents" || keyword === "tipCents") extras = true;
       const nameLike = !DATE_OR_TIME_RE.test(line) && letterCount(cleanName(line)) >= 2;
       if (keyword !== null || nameLike) records.push({ kind: "label", line: lineNo, text: line, keyword });
       else ignore("no_price");
@@ -465,11 +505,7 @@ export function parseReceipt(text: string, opts?: { minorDigits?: number }): Par
     else result.ignored.push({ line: r.line, text: r.text, reason: r.reason });
   }
 
-  if (result.totals.subtotalCents !== undefined) {
-    let itemsCents = 0;
-    for (const it of result.items) if (it.line < subtotalLine) itemsCents += it.priceCents;
-    if (Number.isSafeInteger(itemsCents)) result.check = { itemsCents, subtotalCents: result.totals.subtotalCents };
-  }
+  result.check = reconcile(result, totalsLine, extras);
 
   return result;
 }
