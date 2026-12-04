@@ -130,6 +130,10 @@
         "text": "11/25/26        14:32:07",
         "reason": "no_price"
       }
-    ]
+    ],
+    "check": {
+      "itemsCents": 4199,
+      "subtotalCents": 4199
+    }
   }
 }

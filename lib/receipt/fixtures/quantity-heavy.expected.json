@@ -83,6 +83,10 @@
         "text": "Total                          167.46",
         "reason": "total"
       }
-    ]
+    ],
+    "check": {
+      "itemsCents": 15650,
+      "subtotalCents": 15650
+    }
   }
 }

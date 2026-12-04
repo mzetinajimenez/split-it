@@ -35,14 +35,14 @@
         "quantity": 1,
         "priceCents": 299,
         "line": 12,
-        "confidence": "high"
+        "confidence": "low"
       },
       {
         "name": "Service Fee",
         "quantity": 1,
         "priceCents": 421,
         "line": 13,
-        "confidence": "high"
+        "confidence": "low"
       }
     ],
     "totals": {
@@ -102,6 +102,10 @@
         "text": "Visa •••• 0000 $65.10",
         "reason": "payment"
       }
-    ]
+    ],
+    "check": {
+      "itemsCents": 4675,
+      "subtotalCents": 4675
+    }
   }
 }

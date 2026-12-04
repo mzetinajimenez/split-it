@@ -1,0 +1,61 @@
+{
+  "opts": {},
+  "parsed": {
+    "items": [],
+    "totals": {
+      "totalCents": 1782
+    },
+    "ignored": [
+      {
+        "line": 1,
+        "text": "MOSS & MORTAR CAFE",
+        "reason": "no_price"
+      },
+      {
+        "line": 2,
+        "text": "Oat Latte",
+        "reason": "no_price"
+      },
+      {
+        "line": 3,
+        "text": "Rye Toast",
+        "reason": "no_price"
+      },
+      {
+        "line": 4,
+        "text": "Pear Galette",
+        "reason": "no_price"
+      },
+      {
+        "line": 5,
+        "text": "Subtota)",
+        "reason": "no_price"
+      },
+      {
+        "line": 6,
+        "text": "4.75",
+        "reason": "noise"
+      },
+      {
+        "line": 7,
+        "text": "6.25",
+        "reason": "noise"
+      },
+      {
+        "line": 8,
+        "text": "5.50",
+        "reason": "noise"
+      },
+      {
+        "line": 9,
+        "text": "16.50",
+        "reason": "noise"
+      },
+      {
+        "line": 10,
+        "text": "Tota)          17.82",
+        "reason": "total"
+      }
+    ]
+  }
+}

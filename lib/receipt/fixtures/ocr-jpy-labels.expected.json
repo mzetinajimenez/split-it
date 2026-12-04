@@ -1,0 +1,110 @@
+{
+  "opts": {
+    "minorDigits": 0
+  },
+  "parsed": {
+    "items": [
+      {
+        "name": "生ビール",
+        "quantity": 1,
+        "priceCents": 580,
+        "line": 4,
+        "confidence": "high"
+      },
+      {
+        "name": "枝豆",
+        "quantity": 2,
+        "priceCents": 760,
+        "line": 5,
+        "confidence": "high"
+      },
+      {
+        "name": "唐揚げ 3点盛り",
+        "quantity": 1,
+        "priceCents": 890,
+        "line": 6,
+        "confidence": "high"
+      },
+      {
+        "name": "焼きおにぎり",
+        "quantity": 1,
+        "priceCents": 420,
+        "line": 7,
+        "confidence": "high"
+      },
+      {
+        "name": "お茶漬け",
+        "quantity": 1,
+        "priceCents": 480,
+        "line": 8,
+        "confidence": "high"
+      }
+    ],
+    "totals": {
+      "subtotalCents": 3130,
+      "taxCents": 313,
+      "totalCents": 3443
+    },
+    "ignored": [
+      {
+        "line": 1,
+        "text": "居酒屋 みどり",
+        "reason": "no_price"
+      },
+      {
+        "line": 2,
+        "text": "東京都港区1-2-3",
+        "reason": "no_price"
+      },
+      {
+        "line": 3,
+        "text": "2026年12月01日 19:42",
+        "reason": "no_price"
+      },
+      {
+        "line": 9,
+        "text": "小計                ¥3,130",
+        "reason": "total"
+      },
+      {
+        "line": 10,
+        "text": "外税10%対象額       ¥3,130",
+        "reason": "total"
+      },
+      {
+        "line": 11,
+        "text": "外税                  ¥313",
+        "reason": "total"
+      },
+      {
+        "line": 12,
+        "text": "(内税対象額             ¥0)",
+        "reason": "no_price"
+      },
+      {
+        "line": 13,
+        "text": "合計 5点            ¥3,443",
+        "reason": "total"
+      },
+      {
+        "line": 14,
+        "text": "お預り              ¥5,000",
+        "reason": "payment"
+      },
+      {
+        "line": 15,
+        "text": "お釣り              ¥1,557",
+        "reason": "payment"
+      },
+      {
+        "line": 16,
+        "text": "ありがとうございました",
+        "reason": "no_price"
+      }
+    ],
+    "check": {
+      "itemsCents": 3130,
+      "subtotalCents": 3130
+    }
+  }
+}

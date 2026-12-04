@@ -1,0 +1,99 @@
+{
+  "opts": {},
+  "parsed": {
+    "items": [
+      {
+        "name": "Oat Milk 64oz",
+        "quantity": 1,
+        "priceCents": 429,
+        "line": 4,
+        "confidence": "high"
+      },
+      {
+        "name": "Rye Crackers",
+        "quantity": 1,
+        "priceCents": 399,
+        "line": 5,
+        "confidence": "high"
+      },
+      {
+        "name": "Lemon Soap",
+        "quantity": 1,
+        "priceCents": 1250,
+        "line": 6,
+        "confidence": "high"
+      },
+      {
+        "name": "Paper Towels 6pk",
+        "quantity": 1,
+        "priceCents": 200,
+        "line": 7,
+        "confidence": "high"
+      },
+      {
+        "name": "Ginger Chews",
+        "quantity": 1,
+        "priceCents": 929,
+        "line": 8,
+        "confidence": "high"
+      },
+      {
+        "name": "Fig Jam",
+        "quantity": 1,
+        "priceCents": 549,
+        "line": 9,
+        "confidence": "high"
+      }
+    ],
+    "totals": {
+      "totalCents": 3756
+    },
+    "ignored": [
+      {
+        "line": 1,
+        "text": "CORNER PANTRY #212",
+        "reason": "no_price"
+      },
+      {
+        "line": 2,
+        "text": "45 Elm St  (555) 010-4477",
+        "reason": "no_price"
+      },
+      {
+        "line": 3,
+        "text": "12/02/26 18:04",
+        "reason": "no_price"
+      },
+      {
+        "line": 10,
+        "text": "5.49N",
+        "reason": "noise"
+      },
+      {
+        "line": 11,
+        "text": "**** BALANCE DUE    37.56",
+        "reason": "total"
+      },
+      {
+        "line": 12,
+        "text": "VISA TEND           37.56",
+        "reason": "payment"
+      },
+      {
+        "line": 13,
+        "text": "CHANGE DUE           0.00",
+        "reason": "payment"
+      },
+      {
+        "line": 14,
+        "text": "ITEMS SOLD 6",
+        "reason": "no_price"
+      }
+    ],
+    "check": {
+      "itemsCents": 3756,
+      "subtotalCents": 3756,
+      "basis": "total"
+    }
+  }
+}

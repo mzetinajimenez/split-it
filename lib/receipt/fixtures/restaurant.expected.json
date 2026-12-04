@@ -145,6 +145,10 @@
         "text": "Thank you for dining with us!",
         "reason": "no_price"
       }
-    ]
+    ],
+    "check": {
+      "itemsCents": 17600,
+      "subtotalCents": 17600
+    }
   }
 }

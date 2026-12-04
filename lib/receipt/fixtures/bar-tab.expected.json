@@ -120,6 +120,10 @@
         "text": "Auth Code: 000000",
         "reason": "payment"
       }
-    ]
+    ],
+    "check": {
+      "itemsCents": 15800,
+      "subtotalCents": 15800
+    }
   }
 }
