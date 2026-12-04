@@ -84,3 +84,31 @@ test("a negative line becomes a discount, not an item", async ({ page }) => {
   await expect(review).toBeHidden();
   await expect(page.getByRole("list", { name: "Items", exact: true }).getByRole("listitem")).toHaveCount(1);
 });
+
+// #65: the parser's reconciliation check surfaces in review as one `attention` line.
+const MISMATCH = /These items add up to .* but the receipt’s subtotal is/;
+
+test("items that don't add up to the printed subtotal show the mismatch line", async ({ page }) => {
+  await openReceipt(page);
+  // OCR-style text: a wrapped price, an S-for-$ confusable and a mangled subtotal label.
+  const review = await pasteAndParse(page, "Oyster Plate\n   S18.00\nClam Chowder 1O.50\nSubtota] 31.00\nTota1 33.48");
+  await expect(review.getByLabel("Price, row 1")).toHaveValue("18.00");
+  await expect(review.getByLabel("Price, row 2")).toHaveValue("10.50");
+  await expect(review.getByText(MISMATCH)).toHaveText(
+    "These items add up to $28.50 but the receipt’s subtotal is $31.00. Check the prices before adding.",
+  );
+});
+
+test("items that add up to the printed subtotal show no mismatch line", async ({ page }) => {
+  await openReceipt(page);
+  const review = await pasteAndParse(page, "Oyster Plate\n   S18.00\nClam Chowder 1O.50\nSubtota] 28.50\nTota1 30.80");
+  await expect(review.getByRole("button", { name: "Add 2 items" })).toBeVisible();
+  await expect(review.getByText(MISMATCH)).toHaveCount(0);
+});
+
+test("the paste sheet suggests Live Text and Google Lens", async ({ page }) => {
+  await openReceipt(page);
+  await page.getByRole("button", { name: "Paste receipt" }).click();
+  const box = page.getByRole("dialog", { name: "Paste receipt" }).getByPlaceholder("Paste your receipt here");
+  await expect(box).toHaveAccessibleDescription(/Scan Text.*Google Lens/);
+});

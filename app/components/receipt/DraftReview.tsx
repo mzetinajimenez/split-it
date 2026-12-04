@@ -151,8 +151,16 @@ export default function DraftReview({
       ? "Nothing selected"
       : `Add ${itemCount} ${itemCount === 1 ? "item" : "items"}`;
 
+  const check = parsed.check;
+
   return (
     <div className="flex flex-col gap-4">
+      {check && check.itemsCents !== check.subtotalCents ? (
+        <p className="text-sm font-medium text-attention">
+          These items add up to {formatMoney(check.itemsCents, currency)} but the receipt’s subtotal is{" "}
+          {formatMoney(check.subtotalCents, currency)}. Check the prices before adding.
+        </p>
+      ) : null}
       {rows.length === 0 ? (
         <p className="rounded-sm bg-ground-deep p-3 text-sm text-ink">
           No items found. Check the lines below, or try pasting again.

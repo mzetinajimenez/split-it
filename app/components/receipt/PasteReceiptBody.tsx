@@ -100,9 +100,13 @@ export default function PasteReceiptBody({ billId, onClose }: { billId: string; 
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder="Paste your receipt here"
+            aria-describedby="paste-receipt-tip"
             rows={9}
             className="w-full rounded-sm border border-rule-strong bg-raised p-3 font-mono text-base text-ink placeholder:text-ink-muted focus-visible:border-ink"
           />
+          <p id="paste-receipt-tip" className="text-sm text-ink-muted">
+            Tip: on iPhone, tap the box and choose Scan Text. On Android, copy the text with Google Lens.
+          </p>
           <div className="flex flex-wrap gap-2">
             {canPaste ? (
               <Button variant="secondary" onClick={pasteFromClipboard}>
