@@ -5,6 +5,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { SHEET_PARAM, withSheet, withoutSheet } from "./sheetParam";
 
 /**
+ * A pushed entry handed from one sheet to another by `handOff()` (#72), waiting for the
+ * receiving sheet's instance to adopt it. Module-level because the two sheets are separate
+ * `useSheetParam` instances that share nothing else; it holds a sheet name, never an id.
+ */
+let pendingAdoption: string | null = null;
+
+/**
  * URL-derived sheet state. `open` is true iff `?sheet=<name>` is on the current URL, so the
  * Android back gesture / browser Back closes the sheet by removing the param — with no
  * popstate listener of our own. Next patches window.history.pushState and owns the popstate
@@ -23,6 +30,13 @@ import { SHEET_PARAM, withSheet, withoutSheet } from "./sheetParam";
  * `?sheet=` on the URL, tap ✕, and you were ejected from the page) — so instead the current
  * entry is replaced with the param-free URL, closing the sheet in place without moving history.
  *
+ * Handing off (#72): `handOff(to)` swaps this sheet's entry for `?sheet=<to>` in place (the
+ * patched global `replaceState`), e.g. Scan → "Paste text instead". If this instance had
+ * pushed that entry, the receiving instance adopts it — its `pushedRef` is set when it sees
+ * itself open — so its close uses `history.back()` and consumes the entry, instead of
+ * replacing it and leaving two identical param-free entries (a dead Back press). If this
+ * instance hadn't pushed it, nothing is adopted and the receiver closes in place as usual.
+ *
  * Delete-then-navigate: a sheet whose action deletes the entity the route is for must NOT call
  * `closeSheet()` before navigating away. `history.back()` queues a traversal that resolves
  * against the history index when the queue drains, not when it was called, so a synchronous
@@ -40,8 +54,18 @@ export function useSheetParam(name: string) {
   const open = searchParams.get(SHEET_PARAM) === name;
   const pushedRef = useRef(false);
 
+  // Adopt an entry a sibling sheet pushed and handed to this one (see "Handing off" above).
+  // Runs after the render that opened the sheet, so before any close can be called.
+  useEffect(() => {
+    if (open && pendingAdoption === name) {
+      pendingAdoption = null;
+      pushedRef.current = true;
+    }
+  }, [open, name]);
+
   function openSheet() {
     if (open) return;
+    pendingAdoption = null;
     pushedRef.current = true;
     window.history.pushState(null, "", withSheet(window.location.search, name));
   }
@@ -59,7 +83,14 @@ export function useSheetParam(name: string) {
     pushedRef.current = false;
   }
 
-  return { open, openSheet, closeSheet };
+  function handOff(to: string) {
+    if (!open) return;
+    pendingAdoption = pushedRef.current ? to : null;
+    pushedRef.current = false;
+    window.history.replaceState(null, "", withSheet(window.location.search, to));
+  }
+
+  return { open, openSheet, closeSheet, handOff };
 }
 
 /**
