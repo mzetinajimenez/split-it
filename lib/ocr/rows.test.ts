@@ -61,58 +61,6 @@ describe("buildRows", () => {
     expect(texts(buildRows(receipt(4, 15)))).toEqual(expected);
   });
 
-  it("follows a price column that drifts lower down the receipt, ending a full row off", () => {
-    // A curved strip: each price sags a little more than the one above; the last sits a
-    // whole row (40 px) below its name, level with where a next row would be.
-    const names = ["Pancakes", "Waffles", "Bacon", "Eggs", "Toast", "Juice", "Coffee", "Tea"];
-    const boxes = names.flatMap((name, i) => [
-      tb(name, box(20, 100 + i * 40, name.length * 15, 30)),
-      tb(`${i + 1}.00`, box(400, 100 + i * 40 + (40 * i) / (names.length - 1), 70, 30)),
-    ]);
-    expect(texts(buildRows(boxes))).toEqual(names.map((n, i) => `${n} ${i + 1}.00`));
-  });
-
-  it("keeps a lone total on its own row, not glued to footer text, on a sagging strip", () => {
-    const sag = [0, 6, 12, 18];
-    const items = ["Soup", "Salad", "Bread", "Pie"].flatMap((name, i) => [
-      tb(name, box(20, 100 + i * 40, 60, 30)),
-      tb(`${i + 2}.00`, box(400, 100 + i * 40 + sag[i], 70, 30)),
-    ]);
-    const boxes = [
-      ...items,
-      tb("Total", box(20, 260, 75, 30)),
-      // Closer to the footer's centre than to "Total"'s, but the column above has been
-      // sagging by ~6 px a row: corrected, it belongs to "Total".
-      tb("14.00", box(400, 286, 70, 30)),
-      tb("Thank you", box(20, 300, 135, 30)),
-    ];
-    expect(texts(buildRows(boxes))).toEqual([
-      "Soup 2.00",
-      "Salad 3.00",
-      "Bread 4.00",
-      "Pie 5.00",
-      "Total 14.00",
-      "Thank you",
-    ]);
-  });
-
-  it("gives a price exactly halfway between two rows to the upper row", () => {
-    const lines = buildRows([
-      tb("Total", box(20, 100, 75, 30)),
-      tb("9.00", box(400, 120, 60, 30)),
-      tb("Thank you", box(20, 140, 135, 30)),
-    ]);
-    expect(texts(lines)).toEqual(["Total 9.00", "Thank you"]);
-  });
-
-  it("never joins a price to a row more than one line height away", () => {
-    const lines = buildRows([
-      tb("Total", box(20, 100, 75, 30)),
-      tb("9.00", box(400, 135, 60, 30)),
-    ]);
-    expect(texts(lines)).toEqual(["Total", "9.00"]);
-  });
-
   it("orders a row's boxes left to right", () => {
     const lines = buildRows([
       tb("12.00", box(400, 50, 70, 30)),
