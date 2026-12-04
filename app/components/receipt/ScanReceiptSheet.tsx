@@ -33,13 +33,13 @@ function CameraGlyph() {
 }
 
 export default function ScanReceiptSheet({ billId }: { billId: string }) {
-  const { open, openSheet, closeSheet } = useSheetParam("scan");
+  const { open, openSheet, closeSheet, handOff } = useSheetParam("scan");
   return (
     <>
       <Button variant="secondary" icon={<CameraGlyph />} onClick={openSheet}>
         Scan receipt
       </Button>
-      {open ? <ScanReceiptBody billId={billId} onClose={closeSheet} /> : null}
+      {open ? <ScanReceiptBody billId={billId} onClose={closeSheet} onPasteInstead={() => handOff("paste")} /> : null}
     </>
   );
 }
