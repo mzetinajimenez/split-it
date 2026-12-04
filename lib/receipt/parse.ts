@@ -4,12 +4,23 @@
 // input. The output is a *draft*: it always goes to the review UI (DraftReview), never
 // straight into a bill.
 //
-// One line at a time. A line is an item only if it ends in a price token. Every amount is
-// read by `parseMoney` (lib/money.ts) from a normalised digit string, so no float ever
-// touches money here.
+// Two passes. The first reads one line at a time: a line is an item only if it ends in a
+// price token. The second pairs lines the first couldn't place on their own, for text that
+// came from a camera (OCR, iOS Live Text, Google Lens) rather than a keyboard (#65):
 //
-// Seams left for later (out of scope for v1, see #9): decimal-comma locales ("12,50") and
-// items whose price wraps onto the next line. Both land in `ignored` as `no_price` today.
+//   - a wrapped price: a name-only line followed by a price-only line is one item;
+//   - a column split: N label lines followed by exactly N price-only lines are zipped in
+//     order (items marked low confidence); unequal runs are left alone, never guessed.
+//
+// OCR confusables are fixed in the trailing price token only (`S75.00`, `1O.50`), totals
+// keywords are matched fuzzily when they are the whole label (`Tota1`, `lax`, `rip`), and
+// suggested-tip lines (`18%: (Tip $35.64 Total $251.22)`) are neither items nor totals.
+//
+// Every amount is read by `parseMoney` (lib/money.ts) from a normalised digit string, so no
+// float ever touches money here.
+//
+// Seam left for later (out of scope for v1, see #9): decimal-comma locales ("12,50") land
+// in `ignored` as `no_price`.
 
 import { MAX_CENTS, minorDigits, parseMoney } from "@/lib/money";
 import type { Cents, DraftItem, ParsedReceipt } from "@/lib/types";
@@ -198,13 +209,141 @@ function letterCount(s: string): number {
 const DATE_OR_TIME_RE = /\b\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}\b|\b\d{1,2}:\d{2}\b/u;
 
 // ---------------------------------------------------------------------------------------
+// OCR: confusables in the price token, fuzzy keywords, suggested tips
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Fix OCR confusables in the line's last token only, so a name is never rewritten: a
+ * leading `S`/`s` read for `$` ("S75.00"), and `O`/`o` read for `0` between digits
+ * ("1O.50", "12.O5"). A trailing T/F tax flag or ISO code after the token is kept. Returns
+ * the fixed line, or null when there was nothing to fix.
+ */
+function fixPriceConfusables(line: string, digits: number): string | null {
+  const m = /(^|\s)(\S+)((?:\s+(?:[A-Z]{3}|[TFtf]))?\s*)$/u.exec(line);
+  if (!m) return null;
+  const token = m[2];
+  if (!/\d/u.test(token)) return null;
+  let fixed = token.replace(/(?<=\d)[Oo]+(?=[\d.,])|(?<=[\d.,])[Oo]+(?=\d)/gu, (o) => "0".repeat(o.length));
+  // `$` has no business on a 0-minor-digit bill, and there "S500" is likelier a name.
+  if (digits > 0) fixed = fixed.replace(/^(-?)[Ss](?=-?\d)/u, "$1$");
+  if (fixed === token) return null;
+  return line.slice(0, m.index) + m[1] + fixed + m[3];
+}
+
+/**
+ * OCR-mangled totals labels ("Subtota]", "Tota1", "Tota)", "lax", "rip", "lip"). These
+ * only count when the keyword is the whole label (a percentage aside), so an item that
+ * merely contains a look-alike word ("Lip balm") stays an item.
+ */
+const FUZZY_LABELS: { key: TotalsKey; re: RegExp }[] = [
+  { key: "subtotalCents", re: /^sub[\s-]?t[o0]ta[l1i|\])!]?$/iu },
+  { key: "totalCents", re: /^(?:grand\s+)?t[o0]ta[l1i|\])!]?$/iu },
+  { key: "taxCents", re: /^(?:sales\s+)?[tl1i|]ax(?:es)?$/iu },
+  { key: "tipCents", re: /^[tlr1i|]ip$/iu },
+];
+
+const PERCENT_RE = /\(?\s*\d{1,3}(?:\.\d+)?\s*%\s*\)?/gu;
+
+function fuzzyKeyword(words: string): TotalsKey | null {
+  const label = words.replace(PERCENT_RE, " ").replace(/\s+/gu, " ").replace(/^[\s.:;,*~_=+#>•·…\-–—]+|[\s.:;,*~_=+#>•·…\-–—]+$/gu, "");
+  for (const { key, re } of FUZZY_LABELS) if (re.test(label)) return key;
+  return null;
+}
+
+/** Strict keywords first, then the fuzzy whole-label ones. */
+function totalsKeyword(words: string): TotalsKey | null {
+  return classifyKeyword(words) ?? fuzzyKeyword(words);
+}
+
+/** A number that isn't a percentage. */
+const AMOUNT_RE = /(?<![\d.,])\d[\d,]*(?:\.\d+)?(?![\d.,%])(?!\s*%)/gu;
+
+/**
+ * A suggested-tip line ("18%: (Tip $35.64 Total $251.22)", "Suggested gratuity"). These
+ * print what a tip *would* be, so they are neither items nor totals.
+ */
+function isSuggestedTip(line: string): boolean {
+  if (/\bsuggest/iu.test(line) || /\btip\s+guide\b/iu.test(line)) return true;
+  if (!/\d\s*%/u.test(line) || !/\b(?:tip|gratuity)\b/iu.test(line)) return false;
+  return (line.match(AMOUNT_RE) ?? []).length >= 2;
+}
+
+// ---------------------------------------------------------------------------------------
+// One item from a name part and a price
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Read quantity and name from `rest` (the line without its price token) and build the
+ * item. Null when the line is noise: no letters left, or qty × unit overflows.
+ */
+function buildItem(rest: string, cents: Cents, line: number, forceLow: boolean): DraftItem | null {
+  // `2 @ 6.00  12.00`: the line total wins. `2 @ 6.00`: quantity × unit.
+  let quantity: number;
+  let name: string;
+  let priceCents = cents;
+  const atWithTotal = /(?<!\S)(\d{1,3})\s*@\s*(?:[$€£¥]\s?)?[\d,]+(?:\.\d+)?(?:\s*(?:ea|each|\/ea))?(?!\S)/iu.exec(rest);
+  const atBare = /(?<!\S)(\d{1,3})\s*@\s*$/u.exec(rest);
+  if (atBare && readQty(atBare[1]) !== null) {
+    quantity = readQty(atBare[1]) as number;
+    name = rest.slice(0, atBare.index);
+    priceCents = quantity * cents;
+    if (!Number.isSafeInteger(priceCents) || Math.abs(priceCents) > MAX_CENTS) return null;
+  } else if (atWithTotal && readQty(atWithTotal[1]) !== null) {
+    quantity = readQty(atWithTotal[1]) as number;
+    name = rest.slice(0, atWithTotal.index) + " " + rest.slice(atWithTotal.index + atWithTotal[0].length);
+  } else {
+    ({ name, quantity } = splitQuantity(cleanName(rest)));
+  }
+
+  name = cleanName(name);
+  const letters = letterCount(name);
+  if (letters === 0) return null;
+
+  const low = forceLow || letters < 2 || quantity > MAX_PLAUSIBLE_QUANTITY || DATE_OR_TIME_RE.test(rest);
+  return { name, quantity, priceCents, line, confidence: low ? "low" : "high" };
+}
+
+// ---------------------------------------------------------------------------------------
 // parseReceipt
 // ---------------------------------------------------------------------------------------
+
+type LabelRecord = Extract<LineRecord, { kind: "label" }>;
+type PriceRecord = Extract<LineRecord, { kind: "price" }>;
+
+/**
+ * Whether equal-length label and price runs may be zipped. At least one label must be a
+ * name. When the label column carries a subtotal, the prices zipped onto the names above it
+ * must add up to the price zipped onto it; otherwise the columns are off by a line (a header
+ * read into the name column, a price OCR missed) and zipping would shift every price.
+ */
+function columnsAlign(labels: LabelRecord[], prices: PriceRecord[]): boolean {
+  if (!labels.some((l) => l.keyword === null)) return false;
+  const sub = labels.findIndex((l) => l.keyword === "subtotalCents");
+  if (sub === -1) return true;
+  let sum = 0;
+  for (let n = 0; n < sub; n++) if (labels[n].keyword === null) sum += prices[n].cents;
+  return sum === prices[sub].cents;
+}
+
+/** What the first pass made of one non-blank line. */
+type LineRecord =
+  | { kind: "item"; item: DraftItem }
+  | { kind: "ignored"; line: number; text: string; reason: IgnoredReason }
+  /** No price: a name that could take a wrapped price, or a totals keyword (`keyword`). */
+  | { kind: "label"; line: number; text: string; keyword: TotalsKey | null }
+  /** Nothing but a price token. */
+  | { kind: "price"; line: number; text: string; cents: Cents };
 
 /**
  * Parse pasted receipt text (spec §6). `opts.minorDigits` is the bill currency's minor-unit
  * digits (2 for USD, 0 for JPY); it defaults to 2. Line numbers are 1-based. Blank lines
- * are skipped silently; every other line lands in exactly one of `items` or `ignored`.
+ * are skipped silently; every other line lands in exactly one of `items` or `ignored`. A
+ * wrapped or column-split price line that was merged into an item stays in `ignored` as
+ * `noise` (the item carries the name's line), so every line is still accounted for.
+ *
+ * `check` is set whenever a subtotal was detected: the sum of the draft items printed above
+ * it (fees below a subtotal aren't part of it) next to the printed subtotal, so the review
+ * UI can flag a shifted or misread price.
  *
  * Never throws: a non-string `text` is read as empty.
  */
@@ -213,21 +352,38 @@ export function parseReceipt(text: string, opts?: { minorDigits?: number }): Par
   const source = typeof text === "string" ? text : "";
   const { currency, digits } = currencyForDigits(opts?.minorDigits);
   const lines = source.split(/\r\n|\r|\n/);
+  const records: LineRecord[] = [];
+  /** Where the first printed subtotal sits: only the items above it make up `check`. */
+  let subtotalLine = 0;
+  const setTotal = (key: TotalsKey, cents: Cents, line: number) => {
+    // First printed value wins.
+    if (result.totals[key] !== undefined || cents < 0) return;
+    result.totals[key] = cents;
+    if (key === "subtotalCents") subtotalLine = line;
+  };
 
+  // Pass 1: each line on its own.
   for (let i = 0; i < lines.length; i++) {
     const lineNo = i + 1;
-    const original = lines[i];
-    const line = original.replace(/[\t  -​　]/gu, " ").trim();
+    const line = lines[i].replace(/[\t  -​　]/gu, " ").trim();
     if (line === "") continue;
-    const ignore = (reason: IgnoredReason) => result.ignored.push({ line: lineNo, text: line, reason });
+    const ignore = (reason: IgnoredReason) => records.push({ kind: "ignored", line: lineNo, text: line, reason });
     // No receipt line is this long; refusing it keeps every regex below linear-time cheap.
     if (line.length > MAX_LINE_LENGTH) {
       ignore("noise");
       continue;
     }
 
-    const price = readTrailingPrice(line, digits, currency);
-    const rest = price === null ? line : line.slice(0, price.start).trim();
+    let read = line;
+    let price = readTrailingPrice(line, digits, currency);
+    if (price === null) {
+      const fixed = fixPriceConfusables(line, digits);
+      if (fixed !== null) {
+        price = readTrailingPrice(fixed, digits, currency);
+        if (price !== null) read = fixed;
+      }
+    }
+    const rest = price === null ? line : read.slice(0, price.start).trim();
     // Keyword matching reads OCR's letter-zero confusion as the letter ("T0TAL", "SUBT0TAL").
     const words = rest.replace(/(?<=\p{L})0|0(?=\p{L})/gu, "o");
 
@@ -236,50 +392,83 @@ export function parseReceipt(text: string, opts?: { minorDigits?: number }): Par
       ignore("payment");
       continue;
     }
-    if (price === null) {
-      ignore("no_price");
+    if (isSuggestedTip(line)) {
+      ignore(price === null ? "no_price" : "noise");
       continue;
     }
 
-    const keyword = classifyKeyword(words);
+    const keyword = totalsKeyword(words);
+    if (price === null) {
+      const nameLike = !DATE_OR_TIME_RE.test(line) && letterCount(cleanName(line)) >= 2;
+      if (keyword !== null || nameLike) records.push({ kind: "label", line: lineNo, text: line, keyword });
+      else ignore("no_price");
+      continue;
+    }
+
     if (keyword !== null) {
-      // First printed value wins; keyword lines are never items.
-      if (result.totals[keyword] === undefined && price.cents >= 0) result.totals[keyword] = price.cents;
+      // Keyword lines are never items.
+      setTotal(keyword, price.cents, lineNo);
       ignore("total");
       continue;
     }
 
-    // `2 @ 6.00  12.00`: the line total wins. `2 @ 6.00`: quantity × unit.
-    let quantity: number;
-    let name: string;
-    let priceCents = price.cents;
-    const atWithTotal = /(?<!\S)(\d{1,3})\s*@\s*(?:[$€£¥]\s?)?[\d,]+(?:\.\d+)?(?:\s*(?:ea|each|\/ea))?(?!\S)/iu.exec(rest);
-    const atBare = /(?<!\S)(\d{1,3})\s*@\s*$/u.exec(rest);
-    if (atBare && readQty(atBare[1]) !== null) {
-      quantity = readQty(atBare[1]) as number;
-      name = rest.slice(0, atBare.index);
-      priceCents = quantity * price.cents;
-      if (!Number.isSafeInteger(priceCents) || Math.abs(priceCents) > MAX_CENTS) {
-        ignore("noise");
-        continue;
-      }
-    } else if (atWithTotal && readQty(atWithTotal[1]) !== null) {
-      quantity = readQty(atWithTotal[1]) as number;
-      name = rest.slice(0, atWithTotal.index) + " " + rest.slice(atWithTotal.index + atWithTotal[0].length);
-    } else {
-      ({ name, quantity } = splitQuantity(cleanName(rest)));
-    }
-
-    name = cleanName(name);
-    const letters = letterCount(name);
-    if (letters === 0) {
-      ignore("noise");
+    if (cleanName(rest) === "") {
+      records.push({ kind: "price", line: lineNo, text: line, cents: price.cents });
       continue;
     }
 
-    const low = letters < 2 || quantity > MAX_PLAUSIBLE_QUANTITY || DATE_OR_TIME_RE.test(rest);
-    const item: DraftItem = { name, quantity, priceCents, line: lineNo, confidence: low ? "low" : "high" };
-    result.items.push(item);
+    const item = buildItem(rest, price.cents, lineNo, false);
+    if (item === null) ignore("noise");
+    else records.push({ kind: "item", item });
+  }
+
+  // Pass 2: pair label runs with the price-only run right after them.
+  const paired = new Map<number, LineRecord>();
+  const pair = (label: LabelRecord, price: PriceRecord, low: boolean) => {
+    if (label.keyword !== null) {
+      setTotal(label.keyword, price.cents, label.line);
+      paired.set(label.line, { kind: "ignored", line: label.line, text: label.text, reason: "total" });
+    } else {
+      const item = buildItem(label.text, price.cents, label.line, low);
+      if (item === null) return;
+      paired.set(label.line, { kind: "item", item });
+    }
+    paired.set(price.line, { kind: "ignored", line: price.line, text: price.text, reason: "noise" });
+  };
+  for (let i = 0; i < records.length; ) {
+    if (records[i].kind !== "label") {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < records.length && records[j].kind === "label") j++;
+    let k = j;
+    while (k < records.length && records[k].kind === "price") k++;
+    const labels = records.slice(i, j) as LabelRecord[];
+    const prices = records.slice(j, k) as PriceRecord[];
+    const last = labels[labels.length - 1];
+    if (prices.length === 1 && last.keyword === null) {
+      // Wrapped price: the name right above takes it. Never a totals line.
+      pair(last, prices[0], false);
+    } else if (prices.length >= 2 && prices.length === labels.length && columnsAlign(labels, prices)) {
+      // Column split: zip in order. Still a guess about alignment, so every item is low.
+      labels.forEach((label, n) => pair(label, prices[n], true));
+    }
+    i = Math.max(k, i + 1);
+  }
+
+  for (const record of records) {
+    const r = paired.get(record.kind === "item" ? record.item.line : record.line) ?? record;
+    if (r.kind === "item") result.items.push(r.item);
+    else if (r.kind === "label") result.ignored.push({ line: r.line, text: r.text, reason: "no_price" });
+    else if (r.kind === "price") result.ignored.push({ line: r.line, text: r.text, reason: "noise" });
+    else result.ignored.push({ line: r.line, text: r.text, reason: r.reason });
+  }
+
+  if (result.totals.subtotalCents !== undefined) {
+    let itemsCents = 0;
+    for (const it of result.items) if (it.line < subtotalLine) itemsCents += it.priceCents;
+    if (Number.isSafeInteger(itemsCents)) result.check = { itemsCents, subtotalCents: result.totals.subtotalCents };
   }
 
   return result;

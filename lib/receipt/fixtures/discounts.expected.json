@@ -112,6 +112,10 @@
         "text": "You saved $6.50 today!",
         "reason": "no_price"
       }
-    ]
+    ],
+    "check": {
+      "itemsCents": 4844,
+      "subtotalCents": 4844
+    }
   }
 }

@@ -190,7 +190,7 @@ describe("parseReceipt: keyword lines fill totals", () => {
     expect(r.ignored.map((i) => i.reason)).toEqual(["total", "total"]);
   });
 
-  it("a keyword line without a price is no_price (wrapped price: a seam for later)", () => {
+  it("a keyword line without a price is no_price, and a wrapped price never attaches to it", () => {
     const r = parseReceipt("TOTAL\n57.71");
     expect(r.totals).toEqual({});
     expect(r.items).toEqual([]);
@@ -289,6 +289,185 @@ describe("parseReceipt: confidence", () => {
   });
 });
 
+describe("parseReceipt: OCR wrapped price (#65)", () => {
+  it("a name-only line followed by a price-only line is one item", () => {
+    const r = parseReceipt("Calzone\n            14.25");
+    expect(r.items).toEqual([{ name: "Calzone", quantity: 1, priceCents: 1425, line: 1, confidence: "high" }]);
+    // The merged price line stays accounted for.
+    expect(r.ignored).toEqual([{ line: 2, text: "14.25", reason: "noise" }]);
+  });
+
+  it("reads quantity forms on the name line, and skips blank lines between", () => {
+    expect(parseReceipt("2 x Garlic Knots\n\n$9.00").items).toMatchObject([{ name: "Garlic Knots", quantity: 2, priceCents: 900 }]);
+    expect(parseReceipt("Wings 3 @\n4.50").items).toMatchObject([{ name: "Wings", quantity: 3, priceCents: 1350 }]);
+  });
+
+  it("only the name right above takes the price", () => {
+    const r = parseReceipt("PIER SIX GRILL\nHarbor Plate\n18.00");
+    expect(r.items).toMatchObject([{ name: "Harbor Plate", line: 2, priceCents: 1800 }]);
+    expect(r.ignored[0]).toEqual({ line: 1, text: "PIER SIX GRILL", reason: "no_price" });
+  });
+
+  it.each(["Subtotal", "TAX", "Tip", "Total", "Amount due", "Tota1", "Subtota]", "lax", "rip"])(
+    "never attaches a price to the totals line %j",
+    (label) => {
+      const r = parseReceipt(`Burger 12.00\n${label}\n12.00`);
+      expect(r.items).toHaveLength(1);
+      expect(r.items[0].name).toBe("Burger");
+      expect(r.totals).toEqual({});
+      expect(r.ignored.map((i) => i.reason)).toEqual(["no_price", "noise"]);
+    },
+  );
+
+  it("does not attach across an item line, a date or a payment line", () => {
+    expect(parseReceipt("Calzone\nFries 4.00\n14.25").items.map((i) => i.name)).toEqual(["Fries"]);
+    expect(parseReceipt("11/28/26 7:15 PM\n14.25").items).toEqual([]);
+    expect(parseReceipt("Visa\n14.25").items).toEqual([]);
+  });
+});
+
+describe("parseReceipt: OCR column split (#65)", () => {
+  it("zips N name lines with exactly N price lines, in order, all low", () => {
+    const r = parseReceipt("11/28/26\nBeet Salad\n2 Flatbread\nLeek Soup\n14.00\n22.00\n9.50");
+    expect(r.items).toEqual([
+      { name: "Beet Salad", quantity: 1, priceCents: 1400, line: 2, confidence: "low" },
+      { name: "Flatbread", quantity: 2, priceCents: 2200, line: 3, confidence: "low" },
+      { name: "Leek Soup", quantity: 1, priceCents: 950, line: 4, confidence: "low" },
+    ]);
+    expect(r.ignored.map((i) => [i.line, i.reason])).toEqual([[1, "no_price"], [5, "noise"], [6, "noise"], [7, "noise"]]);
+  });
+
+  it("zips totals labels in the column into totals, not items", () => {
+    const r = parseReceipt("Beet Salad\nLeek Soup\nSubtotal\nTax\nTotal\n14.00\n9.50\n23.50\n2.09\n25.59");
+    expect(r.items.map((i) => [i.name, i.priceCents, i.confidence])).toEqual([["Beet Salad", 1400, "low"], ["Leek Soup", 950, "low"]]);
+    expect(r.totals).toEqual({ subtotalCents: 2350, taxCents: 209, totalCents: 2559 });
+    expect(r.check).toEqual({ itemsCents: 2350, subtotalCents: 2350 });
+  });
+
+  it.each([
+    ["more names than prices", "Beet Salad\nLeek Soup\nPear Tart\n14.00\n9.50"],
+    ["more prices than names", "Beet Salad\nLeek Soup\n14.00\n9.50\n6.00"],
+  ])("does not zip unequal runs: %s", (_, text) => {
+    const r = parseReceipt(text);
+    expect(r.items).toEqual([]);
+    expect(r.ignored.every((i) => i.reason === "no_price" || i.reason === "noise")).toBe(true);
+  });
+
+  it("does not zip a run of only totals labels", () => {
+    const r = parseReceipt("Subtotal\nTotal\n10.00\n10.80");
+    expect(r.items).toEqual([]);
+    expect(r.totals).toEqual({});
+  });
+
+  it("does not zip equal runs that are off by a line (the subtotal doesn't reconcile)", () => {
+    // A header read into the name column balances the tax read into the price column:
+    // zipping would shift every price by one, and the subtotal would get the tax.
+    const r = parseReceipt("MOSS CAFE\nOat Latte\nRye Toast\nSubtotal\n4.75\n6.25\n11.00\n0.98");
+    expect(r.items).toEqual([]);
+    expect(r.totals).toEqual({});
+  });
+});
+
+describe("parseReceipt: OCR confusables in the price token (#65)", () => {
+  it.each([
+    ["Lobster Roll S75.00", "Lobster Roll", 7500],
+    ["Lobster Roll s75.00", "Lobster Roll", 7500],
+    ["Lobster Roll S75.00 T", "Lobster Roll", 7500],
+    ["Clam Chowder 1O.50", "Clam Chowder", 1050],
+    ["Clam Chowder 12.O5", "Clam Chowder", 1205],
+    ["Clam Chowder 1oo.00", "Clam Chowder", 10000],
+    ["Clam Chowder S1O.50", "Clam Chowder", 1050],
+  ])("%j → %s = %s", (line, name, priceCents) => {
+    expect(item(line)).toMatchObject({ name, priceCents });
+  });
+
+  it("never touches the name", () => {
+    expect(item("SOS Sauce 2.00")?.name).toBe("SOS Sauce");
+    expect(item("Side O Slaw S4.00")?.name).toBe("Side O Slaw");
+    expect(item("Model S5 Combo 9.00")?.name).toBe("Model S5 Combo");
+    expect(item("OSO 1O Shot S6.00")?.name).toBe("OSO 1O Shot");
+    expect(parseReceipt("Salmon S\n4.00").items[0]?.name).toBe("Salmon S");
+  });
+
+  it("only fixes O between digits", () => {
+    expect(item("Burger 7.5O")).toBeNull();
+    expect(item("Burger O.50")).toBeNull();
+  });
+
+  it("doesn't read S as $ on a 0-minor-digit bill", () => {
+    expect(item("Ramen S980", 0)).toBeNull();
+    expect(item("Ramen 1O80", 0)?.priceCents).toBe(1080);
+  });
+});
+
+describe("parseReceipt: OCR-mangled totals and tip lines (#65)", () => {
+  it.each([
+    ["Subtota] 45.00", "subtotalCents"],
+    ["SUBTOTA1 45.00", "subtotalCents"],
+    ["Tota1 57.71", "totalCents"],
+    ["Tota) 57.71", "totalCents"],
+    ["TOTAI 57.71", "totalCents"],
+    ["lax 3.71", "taxCents"],
+    ["Lax (8.875%) 3.71", "taxCents"],
+    ["rip 9.00", "tipCents"],
+    ["lip: 9.00", "tipCents"],
+  ] as const)("%j → %s", (line, key) => {
+    const r = parseReceipt(line);
+    expect(r.items).toEqual([]);
+    expect(Object.keys(r.totals)).toEqual([key]);
+    expect(r.ignored).toEqual([{ line: 1, text: line, reason: "total" }]);
+  });
+
+  it("a look-alike word inside an item name stays an item", () => {
+    expect(item("Lip Balm 3.00")?.name).toBe("Lip Balm");
+    expect(item("Gravlax 14.00")?.name).toBe("Gravlax");
+    expect(item("Short Rib 24.00")?.name).toBe("Short Rib");
+    expect(item("Rip Tide IPA 8.00")?.name).toBe("Rip Tide IPA");
+  });
+
+  it.each([
+    "18%: (Tip $35.64 Total $251.22)",
+    "18%: (Tip $35.64 Total $251.22",
+    "20% Tip 39.60 Total 255.18",
+    "Suggested gratuity",
+    "Suggested Tip: 18% $35.64",
+  ])("the suggested-tip line %j is neither an item nor a total", (line) => {
+    const r = parseReceipt(line);
+    expect(r.items).toEqual([]);
+    expect(r.totals).toEqual({});
+    expect(r.ignored).toHaveLength(1);
+    expect(["no_price", "noise"]).toContain(r.ignored[0].reason);
+  });
+
+  it("a real gratuity line is still the tip", () => {
+    expect(parseReceipt("Gratuity 18% 9.00").totals).toEqual({ tipCents: 900 });
+  });
+
+  it("a price under a suggested-tip line doesn't attach to it", () => {
+    expect(parseReceipt("18%: (Tip $35.64 Total $251.22)\n35.64").items).toEqual([]);
+  });
+});
+
+describe("parseReceipt: reconciliation check (#65)", () => {
+  it("is absent without a subtotal", () => {
+    expect(parseReceipt("Burger 12.00\nTotal 12.00").check).toBeUndefined();
+  });
+
+  it("sums the items above the subtotal, in integer cents", () => {
+    const r = parseReceipt("Burger 12.00\nFries 4.10\nSoda 2.20\nSubtotal 18.30\nService Fee 1.00\nTotal 19.30");
+    expect(r.check).toEqual({ itemsCents: 1830, subtotalCents: 1830 });
+  });
+
+  it("reports a mismatch as-is (a shifted or misread price)", () => {
+    expect(parseReceipt("Burger 12.00\nFries 4.00\nSubtotal 18.00").check).toEqual({ itemsCents: 1600, subtotalCents: 1800 });
+  });
+
+  it("counts discounts, and uses the first printed subtotal", () => {
+    const r = parseReceipt("Burger 12.00\nHappy hour -3.00\nSubtotal 9.00\nSubtotal 99.00");
+    expect(r.check).toEqual({ itemsCents: 900, subtotalCents: 900 });
+  });
+});
+
 describe("parseReceipt: robustness", () => {
   it("never throws on odd input", () => {
     const odd: unknown[] = [undefined, null, 42, {}, [], "", "\u0000", "￿".repeat(1000), "9".repeat(10_000), "$", "-", "@", "x", "((((", "1 @"];
@@ -308,6 +487,8 @@ describe("parseReceipt: robustness", () => {
     "Subtotal", "Tax", "VAT", "Tip", "Total", "Amount Due", "VISA", "Cash", "Change", "11/25/26", "7:42",
     "(555) 123-4567", ".....", "  ", "\t", "\n", "\r\n", "T", "F", "USD", "円", "0", "99", "€", "£", "|", "~",
     "生ビール", "🍔", " ", "…", "%",
+    // OCR shapes (#65): confusables, mangled keywords, suggested tips, wrapped/column runs.
+    "S12.00", "1O.50", "Tota1", "Subtota]", "lax", "rip", "18%: (Tip $3.00 Total $20.00)", "Calzone\n14.25\n",
   ];
   const ALPHABET = "abcXYZ0123456789 .,-$€£¥@x×()/:;|*~#\t\n";
   const DIGIT_OPTIONS = [undefined, 0, 2, 3, 1, -1, 2.5, Number.NaN];
@@ -343,6 +524,12 @@ describe("parseReceipt: robustness", () => {
     for (const [key, cents] of Object.entries(r.totals)) {
       expect(["subtotalCents", "taxCents", "tipCents", "totalCents"]).toContain(key);
       expect(Number.isSafeInteger(cents) && (cents as number) >= 0 && (cents as number) <= MAX_CENTS).toBe(true);
+    }
+    if (r.check !== undefined) {
+      expect(r.check.subtotalCents).toBe(r.totals.subtotalCents);
+      expect(Number.isSafeInteger(r.check.itemsCents)).toBe(true);
+    } else {
+      expect(r.totals.subtotalCents).toBeUndefined();
     }
     // Every non-blank line lands in exactly one bucket.
     const seen = [...r.items.map((i) => i.line), ...r.ignored.map((i) => i.line)].sort((a, b) => a - b);

@@ -102,6 +102,10 @@
         "text": "Visa •••• 0000 $65.10",
         "reason": "payment"
       }
-    ]
+    ],
+    "check": {
+      "itemsCents": 4675,
+      "subtotalCents": 4675
+    }
   }
 }

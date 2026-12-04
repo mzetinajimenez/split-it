@@ -88,6 +88,10 @@
         "text": "Card              ¥6,589",
         "reason": "payment"
       }
-    ]
+    ],
+    "check": {
+      "itemsCents": 5990,
+      "subtotalCents": 5990
+    }
   }
 }

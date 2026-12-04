@@ -141,4 +141,6 @@ export interface ParsedReceipt {
   items: DraftItem[];
   totals: { subtotalCents?: Cents; taxCents?: Cents; tipCents?: Cents; totalCents?: Cents };
   ignored: { line: number; text: string; reason: "no_price" | "payment" | "total" | "noise" }[];
+  /** Set whenever a subtotal was detected: the draft items' sum next to the printed subtotal (#65). */
+  check?: { itemsCents: Cents; subtotalCents: Cents };
 }
