@@ -1,5 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { boxAngle, boxHeight, buildRows, LOW_SCORE, parseScannedLines } from "@/lib/ocr/rows";
+import { describe, expect, it, vi } from "vitest";
+import {
+  boxAngle,
+  boxHeight,
+  buildColumnRows,
+  buildRows,
+  LOW_SCORE,
+  parseScannedBoxes,
+  parseScannedLines,
+  pickScannedReceipt,
+  reconciles,
+} from "@/lib/ocr/rows";
 import type { OcrLine, Quad, TextBox } from "@/lib/ocr/types";
 
 /** An axis-aligned box from its left x, centre y, width and height, rotated by `deg` about (0,0). */
@@ -121,5 +131,169 @@ describe("parseScannedLines", () => {
     // A quantity above 50 is flagged low by the parser itself.
     const parsed = parseScannedLines([{ text: "99 Napkins 1.00", score: 0.99 }], { minorDigits: 2 });
     expect(parsed.items[0]?.confidence).toBe("low");
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// #71: the column-aware grouping, picked by reconciliation. Synthetic layouts only.
+
+const priced = (p: ReturnType<typeof parseScannedLines>) => p.items.map((i) => [i.name, i.priceCents]);
+
+/**
+ * A curled strip: names one row every 40 px, each price sagging a little more than the one
+ * above, the last (the subtotal's) a whole row below its name.
+ */
+function saggingReceipt(): TextBox[] {
+  const names = ["Pancakes", "Waffles", "Bacon", "Eggs", "Toast", "Juice", "Coffee", "Tea", "Subtotal"];
+  const prices = ["1.00", "2.00", "3.00", "4.00", "5.00", "6.00", "7.00", "8.00", "36.00"];
+  return names.flatMap((name, i) => [
+    tb(name, box(20, 100 + i * 40, name.length * 15, 30)),
+    tb(prices[i], box(400, 100 + i * 40 + (40 * i) / (names.length - 1), 70, 30)),
+  ]);
+}
+
+/**
+ * Failure mode 1: a mark on the left edge of the first row only, long names, one row every
+ * 30 px. The names' centres fall right of the text's middle, so the column-aware grouping
+ * treats them as the price column and its drift correction stacks them onto one row.
+ * `subtotal` is what's printed; 35.00 is one item more than the boxes read (a dropped box).
+ */
+function markedReceipt(subtotal = "35.00"): TextBox[] {
+  const rows: [string, string][] = [
+    ["Grilled Chicken Sandwich", "12.00"],
+    ["Caesar Salad With Croutons", "9.00"],
+    ["Sparkling Mineral Water", "4.00"],
+    ["Chocolate Lava Cake Slice", "7.00"],
+    ["Subtotal", subtotal],
+  ];
+  return [
+    tb("*", box(5, 100, 10, 30)),
+    ...rows.flatMap(([name, price], i) => [
+      tb(name, box(40, 100 + i * 30, name.length * 15, 30)),
+      tb(price, box(420, 100 + i * 30, 70, 30)),
+    ]),
+  ];
+}
+
+/**
+ * Failure mode 2: a tall header just above the first item, and every price printed 16 px
+ * above its name (within the default's half-line tolerance). The first price overlaps the
+ * header more than its own row, so the column-aware grouping hangs it on the header and its
+ * drift correction moves every price after it up a row too. A printed subtotal of 13.00 is
+ * one dollar off what the boxes read (a misread digit).
+ */
+function highPriceReceipt(subtotal = "13.00"): TextBox[] {
+  const rows: [string, string][] = [
+    ["Soup", "2.00"],
+    ["Salad", "3.00"],
+    ["Bread", "4.00"],
+    ["Pie", "5.00"],
+    ["Subtotal", subtotal],
+  ];
+  return [
+    tb("THE DINER", box(20, 66, 135, 40)),
+    ...rows.flatMap(([name, price], i) => [
+      tb(name, box(20, 100 + i * 40, name.length * 15, 30)),
+      tb(price, box(400, 100 + i * 40 - 16, 70, 30)),
+    ]),
+  ];
+}
+
+const opts = { minorDigits: 2 };
+
+describe("buildColumnRows", () => {
+  it("reads a straight receipt like buildRows", () => {
+    expect(texts(buildColumnRows(receipt()))).toEqual(expected);
+    expect(buildColumnRows([])).toEqual([]);
+  });
+
+  it("follows a price column that sags a whole row by the end of the strip", () => {
+    expect(texts(buildColumnRows(saggingReceipt()))).toEqual([
+      "Pancakes 1.00",
+      "Waffles 2.00",
+      "Bacon 3.00",
+      "Eggs 4.00",
+      "Toast 5.00",
+      "Juice 6.00",
+      "Coffee 7.00",
+      "Tea 8.00",
+      "Subtotal 36.00",
+    ]);
+  });
+
+  it("collapses names onto one row when only the first row has a left-edge mark (failure mode 1)", () => {
+    expect(texts(buildColumnRows(markedReceipt()))[0]).toBe(
+      "* Grilled Chicken Sandwich Caesar Salad With Croutons 12.00 9.00 4.00 7.00 35.00",
+    );
+  });
+
+  it("shifts every price up a row when the first sits high (failure mode 2)", () => {
+    expect(texts(buildColumnRows(highPriceReceipt())).slice(0, 2)).toEqual(["THE DINER 2.00", "Soup 3.00"]);
+  });
+});
+
+describe("parseScannedBoxes: the default grouping, or the column-aware fallback", () => {
+  it("the default grouping misreads a sagging column, and the fallback reconciles: use the fallback", () => {
+    const boxes = saggingReceipt();
+    expect(reconciles(parseScannedLines(buildRows(boxes), opts))).toBe(false);
+
+    const parsed = parseScannedBoxes(boxes, opts);
+    expect(reconciles(parsed)).toBe(true);
+    expect(priced(parsed)).toEqual([
+      ["Pancakes", 100],
+      ["Waffles", 200],
+      ["Bacon", 300],
+      ["Eggs", 400],
+      ["Toast", 500],
+      ["Juice", 600],
+      ["Coffee", 700],
+      ["Tea", 800],
+    ]);
+    expect(parsed.check).toEqual({ itemsCents: 3600, subtotalCents: 3600 });
+  });
+
+  it.each([
+    ["names collapse into one row", markedReceipt],
+    ["prices shift up a row", highPriceReceipt],
+  ])("keeps the default when the fallback doesn't reconcile either (%s)", (_, make) => {
+    const boxes = make();
+    const byDefault = parseScannedLines(buildRows(boxes), opts);
+    const byColumn = parseScannedLines(buildColumnRows(boxes), opts);
+    // Neither reconciles, and the two disagree: only the selection rule keeps the default.
+    expect(reconciles(byDefault)).toBe(false);
+    expect(reconciles(byColumn)).toBe(false);
+    expect(priced(byColumn)).not.toEqual(priced(byDefault));
+
+    expect(parseScannedBoxes(boxes, opts)).toEqual(byDefault);
+  });
+
+  it.each([
+    ["a straight receipt", () => receipt()],
+    ["failure mode 1 geometry, reconciling", () => markedReceipt("32.00")],
+    ["failure mode 2 geometry, reconciling", () => highPriceReceipt("14.00")],
+  ])("never runs the fallback when the default already reconciles (%s)", (_, make) => {
+    const boxes = make();
+    const fallback = vi.fn(() => buildColumnRows(boxes));
+    const parsed = pickScannedReceipt(buildRows(boxes), fallback, opts);
+    expect(reconciles(parsed)).toBe(true);
+    expect(fallback).not.toHaveBeenCalled();
+    expect(parsed).toEqual(parseScannedLines(buildRows(boxes), opts));
+    expect(parseScannedBoxes(boxes, opts)).toEqual(parsed);
+  });
+
+  it("keeps the default when nothing printed can be checked against", () => {
+    const boxes = [tb("Soup", box(20, 100, 60, 30)), tb("4.00", box(400, 100, 70, 30))];
+    const fallback = vi.fn(() => buildColumnRows(boxes));
+    const parsed = pickScannedReceipt(buildRows(boxes), fallback, opts);
+    expect(parsed.check).toBeUndefined();
+    expect(fallback).toHaveBeenCalledOnce();
+    expect(parsed).toEqual(parseScannedLines(buildRows(boxes), opts));
+  });
+
+  it("marks the fallback's low-score lines low, as for the default", () => {
+    const boxes = saggingReceipt().map((b) => (b.text === "Toast" ? { ...b, score: 0.5 } : b));
+    const parsed = parseScannedBoxes(boxes, opts);
+    expect(parsed.items.find((i) => i.name === "Toast")?.confidence).toBe("low");
+    expect(parsed.items.find((i) => i.name === "Juice")?.confidence).toBe("high");
   });
 });
