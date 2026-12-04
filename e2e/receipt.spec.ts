@@ -110,6 +110,11 @@ test("printed subtotal then printed total typed back to back both persist", asyn
   await tot.press("Enter");
   await expect(sub).toHaveValue("35.00");
   await expect(tot).toHaveValue("40.00");
+  // The values above are the inputs' local state, so they pass before the async commit has
+  // reached IndexedDB (#73). The mismatch banners render from the stored bill row (the seeded
+  // bill has no items, so both printed values mismatch), so wait for both before reloading.
+  await expect(page.getByTestId("printed-mismatch-subtotal")).toContainText("receipt says $35.00");
+  await expect(page.getByTestId("printed-mismatch-total")).toContainText("receipt says $40.00");
   await page.reload();
   await expect(sub).toHaveValue("35.00");
   await expect(tot).toHaveValue("40.00");
