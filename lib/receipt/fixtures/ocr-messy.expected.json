@@ -29,6 +29,13 @@
         "priceCents": 375,
         "line": 7,
         "confidence": "high"
+      },
+      {
+        "name": "Calzone",
+        "quantity": 1,
+        "priceCents": 1425,
+        "line": 9,
+        "confidence": "high"
       }
     ],
     "totals": {
@@ -56,11 +63,6 @@
         "line": 8,
         "text": ". 4.00",
         "reason": "noise"
-      },
-      {
-        "line": 9,
-        "text": "Calzone",
-        "reason": "no_price"
       },
       {
         "line": 10,
@@ -92,6 +94,10 @@
         "text": "ARPROVAL # 00O0O0",
         "reason": "no_price"
       }
-    ]
+    ],
+    "check": {
+      "itemsCents": 5450,
+      "subtotalCents": 6200
+    }
   }
 }

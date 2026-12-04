@@ -84,3 +84,42 @@ test("a negative line becomes a discount, not an item", async ({ page }) => {
   await expect(review).toBeHidden();
   await expect(page.getByRole("list", { name: "Items", exact: true }).getByRole("listitem")).toHaveCount(1);
 });
+
+// #65: the parser's reconciliation check surfaces in review as one `attention` line.
+const MISMATCH = /These items add up to .* but the receipt’s (sub)?total is/;
+
+test("items that don't add up to the printed subtotal show the mismatch line", async ({ page }) => {
+  await openReceipt(page);
+  // OCR-style text: a wrapped price, an S-for-$ confusable and a mangled subtotal label.
+  const review = await pasteAndParse(page, "Oyster Plate\n   S18.00\nClam Chowder 1O.50\nSubtota] 31.00\nTota1 33.48");
+  await expect(review.getByLabel("Price, row 1")).toHaveValue("18.00");
+  await expect(review.getByLabel("Price, row 2")).toHaveValue("10.50");
+  await expect(review.getByText(MISMATCH)).toHaveText(
+    "These items add up to $28.50 but the receipt’s subtotal is $31.00. Check the prices before adding.",
+  );
+});
+
+test("items that add up to the printed subtotal show no mismatch line", async ({ page }) => {
+  await openReceipt(page);
+  const review = await pasteAndParse(page, "Oyster Plate\n   S18.00\nClam Chowder 1O.50\nSubtota] 28.50\nTota1 30.80");
+  await expect(review.getByRole("button", { name: "Add 2 items" })).toBeVisible();
+  await expect(review.getByText(MISMATCH)).toHaveCount(0);
+});
+
+test("a grocery receipt with no subtotal is checked against its total", async ({ page }) => {
+  await openReceipt(page);
+  // Tax-flag letters after the price, and a Z read for a 2.
+  const review = await pasteAndParse(page, "Oat Milk 4.29N\nRye Crackers 3.99 T\nGinger Chews 9.Z9N\nBALANCE DUE 19.57");
+  await expect(review.getByRole("button", { name: "Add 3 items" })).toBeVisible();
+  await expect(review.getByLabel("Price, row 3")).toHaveValue("9.29");
+  await expect(review.getByText(MISMATCH)).toHaveText(
+    "These items add up to $17.57 but the receipt’s total is $19.57. Check the prices before adding.",
+  );
+});
+
+test("the paste sheet suggests Live Text and Google Lens", async ({ page }) => {
+  await openReceipt(page);
+  await page.getByRole("button", { name: "Paste receipt" }).click();
+  const box = page.getByRole("dialog", { name: "Paste receipt" }).getByPlaceholder("Paste your receipt here");
+  await expect(box).toHaveAccessibleDescription(/Scan Text.*Google Lens/);
+});

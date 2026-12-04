@@ -1,0 +1,116 @@
+{
+  "opts": {},
+  "parsed": {
+    "items": [
+      {
+        "name": "Smoked Beet Salad",
+        "quantity": 1,
+        "priceCents": 1400,
+        "line": 5,
+        "confidence": "low"
+      },
+      {
+        "name": "Fennel Flatbread",
+        "quantity": 2,
+        "priceCents": 2200,
+        "line": 6,
+        "confidence": "low"
+      },
+      {
+        "name": "Charred Leeks",
+        "quantity": 1,
+        "priceCents": 950,
+        "line": 7,
+        "confidence": "low"
+      },
+      {
+        "name": "Quince Spritz",
+        "quantity": 1,
+        "priceCents": 1100,
+        "line": 8,
+        "confidence": "low"
+      }
+    ],
+    "totals": {
+      "subtotalCents": 5650,
+      "taxCents": 501,
+      "totalCents": 6151
+    },
+    "ignored": [
+      {
+        "line": 1,
+        "text": "JUNIPER & FIG",
+        "reason": "no_price"
+      },
+      {
+        "line": 2,
+        "text": "88 Lantern Way",
+        "reason": "no_price"
+      },
+      {
+        "line": 4,
+        "text": "11/28/26 7:15 PM",
+        "reason": "no_price"
+      },
+      {
+        "line": 9,
+        "text": "Subtotal",
+        "reason": "total"
+      },
+      {
+        "line": 10,
+        "text": "Tax",
+        "reason": "total"
+      },
+      {
+        "line": 11,
+        "text": "Total",
+        "reason": "total"
+      },
+      {
+        "line": 13,
+        "text": "14.00",
+        "reason": "noise"
+      },
+      {
+        "line": 14,
+        "text": "22.00",
+        "reason": "noise"
+      },
+      {
+        "line": 15,
+        "text": "9.50",
+        "reason": "noise"
+      },
+      {
+        "line": 16,
+        "text": "11.00",
+        "reason": "noise"
+      },
+      {
+        "line": 17,
+        "text": "56.50",
+        "reason": "noise"
+      },
+      {
+        "line": 18,
+        "text": "5.01",
+        "reason": "noise"
+      },
+      {
+        "line": 19,
+        "text": "61.51",
+        "reason": "noise"
+      },
+      {
+        "line": 21,
+        "text": "Thank you!",
+        "reason": "no_price"
+      }
+    ],
+    "check": {
+      "itemsCents": 5650,
+      "subtotalCents": 5650
+    }
+  }
+}
