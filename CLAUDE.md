@@ -43,7 +43,8 @@ npm run test:e2e   # Playwright against the production build on :3100 (mobile + 
   `npm audit --audit-level=high` must pass), `pr-title` (conventional title + `Closes #<n>`)
   and `codeql`. A PR merges only when all of them are green.
 - **Ask before adding dependencies.** The dependency set is deliberately tiny: `dexie`,
-  `dexie-react-hooks`, `next`, `react`, `react-dom`, `zod`; dev: `typescript`, `@types/*`,
+  `dexie-react-hooks`, `next`, `onnxruntime-web` (the receipt scanner only, #66), `react`,
+  `react-dom`, `zod`; dev: `typescript`, `@types/*`,
   `tailwindcss`, `@tailwindcss/postcss`, `eslint`, `eslint-config-next`, `vitest`,
   `fake-indexeddb`, `@playwright/test` (versions in `package.json`). Do not add an npm
   package without asking first — prefer a built-in or a few lines of local code (the PWA
@@ -188,15 +189,20 @@ app/
     receipt/  people/  split/  tip/  summary/   page.tsx each
   s/page.tsx                    # (planned) read-only shared bill from the #fragment
   settings/page.tsx             # (planned) defaults, backup, clear data
-  api/receipt-scan/route.ts     # (planned, stretch only) key-gated vision proxy
+  api/receipt-scan/route.ts     # (parked, spec §9.3) key-gated vision proxy fallback
   components/                   # (planned)
     AppInit.tsx  Sheet.tsx  Toast.tsx  ConfirmBox.tsx  ui.tsx
     nav/  bills/  workspace/  receipt/  people/  split/  tip/  summary/  settings/
+    receipt/ReviewAndAdd.tsx    # DraftReview + commit, shared by the paste and scan sheets
+    receipt/ScanReceiptSheet.tsx  receipt/ScanReceiptBody.tsx   # ?sheet=scan (#66)
+    receipt/ocr.worker.ts       # the scanner's Web Worker: onnxruntime-web lives only here
 lib/                            # (planned)
   types.ts        # entity + result types (the contract)
   money.ts        # parse/format minor units, allocate(), percent math
   split.ts        # computeSplit(bill), pure
   receipt/parse.ts  receipt/fixtures/
+  ocr/            # on-device scanner (#66), pure: image prep, DB boxes, CTC, rows, engine,
+                  # manifest (files pinned by sha256), worker protocol
   share.ts        # share-link encode/decode
   summaryText.ts  people.ts
   schemas.ts      # zod field/entity schemas (repo, share decode, backup)
@@ -211,5 +217,8 @@ e2e/
   fixtures.ts                   # network-guarded `test`; newBill, addItems, addPeople, claim, readTotals
   data/dinner.ts                # the canonical dinner bill + hand-computed expected totals
   journeys/*.spec.ts            # cross-screen journeys (#27): dinner, partial claim, share, Back, …
+  scan-receipt.spec.ts          # the real OCR engine on data/scan-receipt.png (synthetic)
+public/ocr/                     # self-hosted PP-OCRv5 models + ort wasm; SOURCES.md pins them
 scripts/generate-icons.mjs      # (planned) PWA icons
+scripts/generate-scan-fixture.mjs  # renders the synthetic receipt photo for the scan e2e
 ```
