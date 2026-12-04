@@ -1,6 +1,6 @@
 // lib/ocr/protocol.ts: messages between the Scan sheet and the OCR Web Worker (#66).
 
-import type { OcrLine } from "@/lib/ocr/types";
+import type { TextBox } from "@/lib/ocr/types";
 
 /** Main thread → worker: read this photo. */
 export interface ScanRequest {
@@ -22,5 +22,9 @@ export type ScanMessage =
   | { type: "download"; loaded: number; total: number }
   /** Reading boxes: `done` of `total` text boxes recognised (total 0 = still detecting). */
   | { type: "reading"; done: number; total: number }
-  | { type: "done"; lines: OcrLine[] }
+  /**
+   * The recognised boxes, not yet grouped into rows: the sheet groups them, so it can try
+   * the column-aware fallback when the default grouping doesn't reconcile (#71).
+   */
+  | { type: "done"; boxes: TextBox[] }
   | { type: "error"; code: ScanErrorCode; detail?: string };

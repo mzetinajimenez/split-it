@@ -18,7 +18,7 @@ import { useBill } from "@/lib/hooks";
 import { minorDigits } from "@/lib/money";
 import { downloadSizeLabel } from "@/lib/ocr/manifest";
 import type { ScanErrorCode, ScanMessage, ScanRequest } from "@/lib/ocr/protocol";
-import { parseScannedLines } from "@/lib/ocr/rows";
+import { parseScannedBoxes } from "@/lib/ocr/rows";
 import type { ParsedReceipt } from "@/lib/types";
 
 type Phase =
@@ -100,7 +100,7 @@ export default function ScanReceiptBody({
         setPhase({ name: "error", message: ERRORS[m.code] });
       } else {
         stopWorker();
-        const parsed = parseScannedLines(m.lines, { minorDigits: minorDigits(currency) });
+        const parsed = parseScannedBoxes(m.boxes, { minorDigits: minorDigits(currency) });
         const found =
           parsed.items.length > 0 || Object.values(parsed.totals).some((v) => v !== undefined);
         setPhase(found ? { name: "review", parsed } : { name: "error", message: ERRORS.empty });
