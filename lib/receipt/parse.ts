@@ -129,10 +129,10 @@ const PAYMENT_RE = /\b(?:visa|mastercard|master card|amex|american express|cash|
 const NOT_TAX_RE = /内税|内消費税|税込|対象/u;
 
 const KEYWORDS: { key: TotalsKey; re: RegExp }[] = [
-  { key: "subtotalCents", re: /\bsub[\s-]?total\b|小計/gi },
+  { key: "subtotalCents", re: /\bsub[\s-]?total\b|小[計计]/gi },
   { key: "taxCents", re: /\b(?:sales\s+)?tax(?:es)?\b|\bvat\b|\bgst\b|\bhst\b|外税|消費税/gi },
   { key: "tipCents", re: /\btip\b|\bgratuity\b/gi },
-  { key: "totalCents", re: /\btotal\b|\bamount\s+due\b|\bbalance\s+due\b|合計/gi },
+  { key: "totalCents", re: /\btotal\b|\bamount\s+due\b|\bbalance\s+due\b|[合総总][計计]/gi },
 ];
 
 /** "incl. tax", "before tip", "pre-tax", "w/ gratuity": a keyword that only qualifies another. */

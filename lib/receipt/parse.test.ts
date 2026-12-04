@@ -564,6 +564,12 @@ describe("parseReceipt: Japanese labels on a JPY receipt (#65)", () => {
     ["外税 ¥530", "taxCents", 530],
     ["消費税 10% ¥530", "taxCents", 530],
     ["合計 ￥5,850", "totalCents", 5850],
+    // OCR models that emit simplified characters (PP-OCR) read 計 as 计.
+    ["小计 ¥5,320", "subtotalCents", 5320],
+    ["合计 ¥5,850", "totalCents", 5850],
+    ["合计 5点 ¥5,850", "totalCents", 5850],
+    ["总计 ¥5,850", "totalCents", 5850],
+    ["総計 ¥5,850", "totalCents", 5850],
   ] as const)("%j → %s = %s", (line, key, cents) => {
     const r = jp(line);
     expect(r.items).toEqual([]);
@@ -581,6 +587,13 @@ describe("parseReceipt: Japanese labels on a JPY receipt (#65)", () => {
 
   it.each(["お預り ¥10,000", "お預かり ¥10,000", "お釣 ¥4,150", "お釣り ¥4,150", "おつり ¥4,150"])("%j is payment", (line) => {
     expect(jp(line).ignored[0].reason).toBe("payment");
+  });
+
+  it("a simplified-character receipt keeps 合计 out of the items", () => {
+    const r = jp("抹茶ラテ ¥560\n小计 ¥560\n合计 ¥560");
+    expect(r.items.map((i) => i.name)).toEqual(["抹茶ラテ"]);
+    expect(r.totals).toEqual({ subtotalCents: 560, totalCents: 560 });
+    expect(r.check).toEqual({ itemsCents: 560, subtotalCents: 560 });
   });
 
   it("a fish dish isn't mistaken for change", () => {
